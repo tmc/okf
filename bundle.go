@@ -55,17 +55,41 @@ type Bundle struct {
 // whether it is the bundle-root index, which alone may carry frontmatter (§6,
 // §11).
 type ReservedFile struct {
-	Name        string     // "index.md" or "log.md"
-	Path        string     // bundle-relative path, forward slash
-	Root        bool       // whether this is the bundle-root file
-	Frontmatter *yaml.Node // frontmatter mapping node, or nil
-	Body        string     // body after any frontmatter
+	Name string // "index.md" or "log.md"
+	Path string // bundle-relative path, forward slash
+	Root bool   // whether this is the bundle-root file
+	Body string // body after any frontmatter
+
+	// frontmatter is the parsed frontmatter mapping node, or nil. It is
+	// unexported to keep the yaml.v3 AST out of the public API (as with
+	// [Concept]); read it through [ReservedFile.OKFVersion].
+	frontmatter *yaml.Node
 
 	// hasFence reports whether a --- frontmatter fence was present, regardless of
 	// whether its contents parsed as a mapping. A non-mapping or malformed block
-	// leaves Frontmatter nil but is still illegal frontmatter for a non-root
-	// index (§6) and any log (§7), so [Lint] keys on this, not on Frontmatter.
+	// leaves frontmatter nil but is still illegal frontmatter for a non-root
+	// index (§6) and any log (§7), so [Lint] keys on this, not on frontmatter.
 	hasFence bool
+}
+
+// OKFVersion returns the okf_version declared in a root index.md's frontmatter
+// (§11), or "" when undeclared or not the root index.
+func (rf *ReservedFile) OKFVersion() string {
+	return scalarField(rf.frontmatter, fieldOKFVersion)
+}
+
+// frontmatterKeys returns the frontmatter mapping's keys in document order, or
+// nil when there is no parsed mapping. It lets [Lint] check the root index's
+// §11 single-key rule without exposing the yaml.Node.
+func (rf *ReservedFile) frontmatterKeys() []string {
+	if rf.frontmatter == nil {
+		return nil
+	}
+	keys := make([]string, 0, len(rf.frontmatter.Content)/2)
+	for i := 0; i+1 < len(rf.frontmatter.Content); i += 2 {
+		keys = append(keys, rf.frontmatter.Content[i].Value)
+	}
+	return keys
 }
 
 // Open reads the bundle rooted at dir. It computes each concept's ConceptID,
@@ -109,7 +133,7 @@ func Open(dir string) (*Bundle, error) {
 			}
 			b.Reserved[rel] = rf
 			if rf.Root && name == "index.md" {
-				b.Version = scalarField(rf.Frontmatter, fieldOKFVersion)
+				b.Version = rf.OKFVersion()
 			}
 			return nil
 		}
@@ -196,7 +220,7 @@ func parseReservedFile(p, rel, name string, root bool) (*ReservedFile, error) {
 	if ok {
 		rf.hasFence = true
 		if node, nerr := parseNode(fm); nerr == nil {
-			rf.Frontmatter = node
+			rf.frontmatter = node
 		}
 		rf.Body = body
 	} else {

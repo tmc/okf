@@ -1,8 +1,9 @@
 package okf
 
 import (
+	"cmp"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -143,11 +144,12 @@ func lintIndex(rf *ReservedFile) []Issue {
 	}
 	// Root index: a fence is permitted but must be a mapping declaring only
 	// okf_version (§11).
-	if rf.Frontmatter == nil {
+	keys := rf.frontmatterKeys()
+	if keys == nil {
 		return []Issue{{rf.Path, "index-frontmatter", "root index.md frontmatter must be a mapping declaring okf_version (§11)", SeverityError}}
 	}
-	for i := 0; i+1 < len(rf.Frontmatter.Content); i += 2 {
-		if key := rf.Frontmatter.Content[i].Value; key != fieldOKFVersion {
+	for _, key := range keys {
+		if key != fieldOKFVersion {
 			return []Issue{{rf.Path, "index-frontmatter", "root index.md frontmatter may only declare okf_version (§11), found '" + key + "'", SeverityError}}
 		}
 	}
@@ -215,7 +217,7 @@ func sortedReservedPaths(b *Bundle) []string {
 	for p := range b.Reserved {
 		paths = append(paths, p)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	return paths
 }
 
@@ -226,14 +228,11 @@ func (i Issue) String() string {
 
 // sortIssues orders issues by file, then rule, then detail, for stable output.
 func sortIssues(issues []Issue) {
-	sort.SliceStable(issues, func(i, j int) bool {
-		a, b := issues[i], issues[j]
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Rule != b.Rule {
-			return a.Rule < b.Rule
-		}
-		return a.Detail < b.Detail
+	slices.SortStableFunc(issues, func(a, b Issue) int {
+		return cmp.Or(
+			cmp.Compare(a.File, b.File),
+			cmp.Compare(a.Rule, b.Rule),
+			cmp.Compare(a.Detail, b.Detail),
+		)
 	})
 }

@@ -12,7 +12,7 @@ import (
 // ParseConcept reads one OKF concept document from r, assigning it the given
 // ConceptID. It is permissive (§9): a document with no frontmatter, or with a
 // present-but-empty block, parses successfully with an empty type — only a
-// malformed YAML block is an error. Use [ValidateConcept] to check conformance.
+// malformed YAML block is an error. Use [Lint] to check conformance.
 func ParseConcept(id ConceptID, r io.Reader) (*Concept, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
