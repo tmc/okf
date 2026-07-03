@@ -98,9 +98,12 @@ func (c *Concept) render() (string, error) {
 }
 
 // conceptID computes the ConceptID of a bundle-relative file path: the path with
-// the ".md" suffix removed, forward-slash separated (§2).
+// the ".md" suffix removed (§2). rel is already forward-slash separated — from
+// [Bundle.rel] or, in the [OpenFS] path, from fs.WalkDir, which the io/fs spec
+// guarantees uses slashes — so this stays in the logical "path" domain and never
+// touches "path/filepath".
 func conceptID(rel string) ConceptID {
-	return ConceptID(strings.TrimSuffix(filepath.ToSlash(rel), ".md"))
+	return ConceptID(strings.TrimSuffix(rel, ".md"))
 }
 
 // dir returns the directory portion of a ConceptID, "" for a root concept.

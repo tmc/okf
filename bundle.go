@@ -234,7 +234,9 @@ func (b *Bundle) path(id ConceptID) string {
 
 // WriteConcept writes a concept in the bundle back to disk atomically,
 // preserving its frontmatter AST and body. The concept must be in b.Concepts.
-// It returns [ErrReadOnly] if the bundle was opened with [OpenFS].
+// It returns [ErrReadOnly] (wrapped in an *[os.PathError] whose Path is the
+// logical ConceptID, there being no OS path) if the bundle was opened with
+// [OpenFS].
 func (b *Bundle) WriteConcept(id ConceptID) error {
 	if b.Root == "" {
 		return &os.PathError{Op: "okf write", Path: string(id), Err: ErrReadOnly}
