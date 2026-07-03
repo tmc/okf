@@ -1,13 +1,21 @@
 package okf
 
 import (
+	"errors"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+// ErrReadOnly is returned by a [Bundle]'s write methods when the bundle was
+// opened from a read-only source with [OpenFS] (an fs.FS has no write half, and
+// no OS root to write back to). Bundles opened with [Open] are writable.
+var ErrReadOnly = errors.New("okf: bundle is read-only")
 
 // reservedFiles are the OKF §3.1 filenames that carry directory structure rather
 // than concept content.
@@ -30,7 +38,9 @@ func excludedDir(name string) bool {
 // are recorded as assets for round-trip preservation. The zero Bundle is not
 // usable; obtain one from [Open].
 type Bundle struct {
-	// Root is the OS filesystem path to the bundle root.
+	// Root is the OS filesystem path to the bundle root. It is empty for a
+	// read-only bundle opened with [OpenFS], whose write methods return
+	// [ErrReadOnly].
 	Root string
 
 	// Version is the okf_version declared in the root index.md (§11), or "" when
@@ -101,11 +111,7 @@ func (rf *ReservedFile) frontmatterKeys() []string {
 // Hard conformance failure is the job of [Lint], not Open. An I/O error walking
 // the tree is returned.
 func Open(dir string) (*Bundle, error) {
-	b := &Bundle{
-		Root:     dir,
-		Concepts: make(map[ConceptID]*Concept),
-		Reserved: make(map[string]*ReservedFile),
-	}
+	b := newBundle(dir)
 
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -117,34 +123,12 @@ func Open(dir string) (*Bundle, error) {
 			}
 			return nil
 		}
-
 		rel := b.rel(p)
-		name := d.Name()
-		if !strings.HasSuffix(name, ".md") {
-			if !reservedFiles[name] {
-				b.Assets = append(b.Assets, rel)
-			}
-			return nil
+		data, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
 		}
-		if reservedFiles[name] {
-			rf, rerr := parseReservedFile(p, rel, name, filepath.Dir(p) == dir)
-			if rerr != nil {
-				return rerr
-			}
-			b.Reserved[rel] = rf
-			if rf.Root && name == "index.md" {
-				b.Version = rf.OKFVersion()
-			}
-			return nil
-		}
-
-		id := conceptID(rel)
-		c, perr := parseConceptTolerant(p, id)
-		if perr != nil {
-			return perr
-		}
-		b.Concepts[id] = c
-		return nil
+		return b.ingestFile(rel, d.Name(), p, data)
 	})
 	if err != nil {
 		return nil, err
@@ -152,6 +136,76 @@ func Open(dir string) (*Bundle, error) {
 
 	slices.Sort(b.Assets)
 	return b, nil
+}
+
+// OpenFS reads the bundle rooted at the root of fsys, an arbitrary filesystem
+// such as an embed.FS, a zip via archive/zip, or a testing/fstest.MapFS. It is
+// the storage-agnostic counterpart of [Open]: it reads, parses, and records the
+// bundle identically, but the returned bundle is read-only — its Root is empty
+// and its write methods return [ErrReadOnly], because an fs.FS has no write half.
+//
+// Like Open, OpenFS is permissive (§9); conformance is [Lint]'s job. To open a
+// subtree of an fs.FS as a bundle, wrap it with [io/fs.Sub] first.
+func OpenFS(fsys fs.FS) (*Bundle, error) {
+	b := newBundle("") // no OS root: read-only
+
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != "." && excludedDir(d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		data, rerr := fs.ReadFile(fsys, p)
+		if rerr != nil {
+			return rerr
+		}
+		// fs.WalkDir already yields forward-slash paths rooted at ".".
+		return b.ingestFile(p, d.Name(), p, data)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	slices.Sort(b.Assets)
+	return b, nil
+}
+
+// newBundle returns an empty bundle rooted at the given OS path ("" for a
+// read-only fs.FS bundle).
+func newBundle(root string) *Bundle {
+	return &Bundle{
+		Root:     root,
+		Concepts: make(map[ConceptID]*Concept),
+		Reserved: make(map[string]*ReservedFile),
+	}
+}
+
+// ingestFile classifies one already-read file by its bundle-relative path rel
+// (forward slash) and base name, recording it as a concept, a reserved file, or
+// an asset. sourcePath is the origin recorded on a concept for diagnostics (an
+// OS path from [Open], the fs path from [OpenFS]); it is not used for I/O.
+func (b *Bundle) ingestFile(rel, name, sourcePath string, data []byte) error {
+	if !strings.HasSuffix(name, ".md") {
+		if !reservedFiles[name] {
+			b.Assets = append(b.Assets, rel)
+		}
+		return nil
+	}
+	if reservedFiles[name] {
+		rf := parseReservedFile(data, rel, name, path.Dir(rel) == ".")
+		b.Reserved[rel] = rf
+		if rf.Root && name == "index.md" {
+			b.Version = rf.OKFVersion()
+		}
+		return nil
+	}
+	id := conceptID(rel)
+	b.Concepts[id] = parseConceptTolerant(data, id, sourcePath)
+	return nil
 }
 
 // IDs returns the bundle's ConceptIDs in deterministic, lexical order.
@@ -180,41 +234,38 @@ func (b *Bundle) path(id ConceptID) string {
 
 // WriteConcept writes a concept in the bundle back to disk atomically,
 // preserving its frontmatter AST and body. The concept must be in b.Concepts.
+// It returns [ErrReadOnly] if the bundle was opened with [OpenFS].
 func (b *Bundle) WriteConcept(id ConceptID) error {
+	if b.Root == "" {
+		return &os.PathError{Op: "okf write", Path: string(id), Err: ErrReadOnly}
+	}
 	c := b.Concepts[id]
 	if c == nil {
-		return &os.PathError{Op: "okf write", Path: string(id), Err: os.ErrNotExist}
+		return &os.PathError{Op: "okf write", Path: b.path(id), Err: os.ErrNotExist}
 	}
 	return WriteConcept(b.path(id), c)
 }
 
-// parseConceptTolerant reads a concept file, never failing on a malformed
-// frontmatter block: such a file is kept as a generic concept with no node and
-// its raw body preserved (§9). A read error is returned.
-func parseConceptTolerant(p string, id ConceptID) (*Concept, error) {
-	data, err := os.ReadFile(p)
+// parseConceptTolerant builds a concept from already-read file bytes, never
+// failing on a malformed frontmatter block: such a file is kept as a generic
+// concept with no node and its raw body preserved (§9). sourcePath is recorded
+// for diagnostics only.
+func parseConceptTolerant(data []byte, id ConceptID, sourcePath string) *Concept {
+	c, err := parseConcept(id, string(data), sourcePath)
 	if err != nil {
-		return nil, err
-	}
-	c, perr := parseConcept(id, string(data), p)
-	if perr != nil {
 		// Present but invalid YAML: keep as a generic concept with its body
 		// preserved, so even a malformed file survives a round-trip (§9). The
 		// node stays nil (the YAML did not parse) but hadFrontmatter is true, so
 		// [Lint] reports the accurate rule.
 		_, body, _ := SplitFrontmatter(string(data))
-		return &Concept{ID: id, SourcePath: p, hadFrontmatter: true, Body: body}, nil
+		return &Concept{ID: id, SourcePath: sourcePath, hadFrontmatter: true, Body: body}
 	}
-	return c, nil
+	return c
 }
 
-// parseReservedFile reads an index.md or log.md. Frontmatter is parsed when
-// present (its legality is [Lint]'s concern, not Open's).
-func parseReservedFile(p, rel, name string, root bool) (*ReservedFile, error) {
-	data, err := os.ReadFile(p)
-	if err != nil {
-		return nil, err
-	}
+// parseReservedFile builds an index.md or log.md from already-read bytes.
+// Frontmatter is parsed when present (its legality is [Lint]'s concern).
+func parseReservedFile(data []byte, rel, name string, root bool) *ReservedFile {
 	rf := &ReservedFile{Name: name, Path: rel, Root: root}
 	fm, body, ok := SplitFrontmatter(string(data))
 	if ok {
@@ -226,7 +277,7 @@ func parseReservedFile(p, rel, name string, root bool) (*ReservedFile, error) {
 	} else {
 		rf.Body = normalizeNewlines(string(data))
 	}
-	return rf, nil
+	return rf
 }
 
 // scalarField returns the string value of a scalar field in a mapping node, or "".

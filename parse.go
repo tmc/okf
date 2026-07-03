@@ -66,6 +66,20 @@ func WriteConcept(name string, c *Concept) error {
 	return writeFileAtomic(name, []byte(out))
 }
 
+// WriteTo writes the concept's on-disk representation — its fenced frontmatter
+// (preserving key order, comments, and unknown keys, §1/§4.1) followed by its
+// body — to w. It implements [io.WriterTo], so a concept can be written to a
+// buffer, stdout, or an http.ResponseWriter, not only a file. Use [WriteConcept]
+// for an atomic write to a named file.
+func (c *Concept) WriteTo(w io.Writer) (int64, error) {
+	out, err := c.render()
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.WriteString(w, out)
+	return int64(n), err
+}
+
 // render reassembles a concept's on-disk text: its frontmatter (fenced) followed
 // by its body.
 func (c *Concept) render() (string, error) {

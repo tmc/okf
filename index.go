@@ -2,6 +2,7 @@ package okf
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -108,7 +109,11 @@ func FormatIndex(b *Bundle, dir string) string {
 // WriteIndexFile generates and writes an index.md for directory dir to disk
 // atomically. dir is bundle-relative ("" for the root). The root index carries
 // the okf_version declaration (§11); non-root indexes carry no frontmatter (§6).
+// It returns [ErrReadOnly] if the bundle was opened with [OpenFS].
 func WriteIndexFile(b *Bundle, dir string) error {
+	if b.Root == "" {
+		return &os.PathError{Op: "okf write", Path: path.Join(dir, "index.md"), Err: ErrReadOnly}
+	}
 	body := FormatIndex(b, dir)
 	var sb strings.Builder
 	if dir == "" || dir == "." {

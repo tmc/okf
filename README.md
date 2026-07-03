@@ -40,9 +40,10 @@ bundle.WriteConcept("tables/orders")
 
 Key types and functions:
 
-- [`Open`](https://pkg.go.dev/github.com/tmc/okf#Open) — read a bundle directory.
+- [`Open`](https://pkg.go.dev/github.com/tmc/okf#Open) — read a bundle directory from disk (writable).
+- [`OpenFS`](https://pkg.go.dev/github.com/tmc/okf#OpenFS) — read a bundle from any `fs.FS` (`embed.FS`, a zip, `testing/fstest`) for read-only linting and query.
 - [`Bundle`](https://pkg.go.dev/github.com/tmc/okf#Bundle) — concepts keyed by `ConceptID`, plus reserved files and assets.
-- [`Concept`](https://pkg.go.dev/github.com/tmc/okf#Concept) — one markdown document; frontmatter held as a `yaml.Node` for fidelity, with typed accessors (`Type`, `Title`, `Description`, `Resource`, `Tags`, `Timestamp`).
+- [`Concept`](https://pkg.go.dev/github.com/tmc/okf#Concept) — one markdown document; frontmatter held as a `yaml.Node` for fidelity, with typed accessors (`Type`, `Title`, `Description`, `Resource`, `Tags`, `Timestamp`) and `io.WriterTo`.
 - [`Lint`](https://pkg.go.dev/github.com/tmc/okf#Lint) — the §9 conformance rules; `Conformant` reports pass/fail.
 - [`Bundle.Resolve`](https://pkg.go.dev/github.com/tmc/okf#Bundle.Resolve) / [`Bundle.Links`](https://pkg.go.dev/github.com/tmc/okf#Bundle.Links) — §5 link resolution.
 - [`ParseIndex`](https://pkg.go.dev/github.com/tmc/okf#ParseIndex) / [`FormatIndex`](https://pkg.go.dev/github.com/tmc/okf#FormatIndex) — `index.md` (§6).

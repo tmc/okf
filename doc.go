@@ -14,9 +14,11 @@
 //
 // The core notions are:
 //
-//   - A [Bundle] is a directory of concepts (§2, §3), opened with [Open].
+//   - A [Bundle] is a directory of concepts (§2, §3), opened from disk with
+//     [Open] or from any fs.FS (embed.FS, a zip, testing/fstest) with [OpenFS].
 //   - A [Concept] is one markdown document; its identity is a [ConceptID], the
-//     bundle-relative path with ".md" removed (§2).
+//     bundle-relative path with ".md" removed (§2). It implements
+//     [io.WriterTo].
 //   - [Lint] checks a bundle against the §9 conformance rules.
 //   - [Bundle.Resolve] maps a markdown link target to a ConceptID (§5).
 //   - [ParseIndex]/[FormatIndex] handle index.md (§6); [ParseLog]/[RecordLogEntry]
