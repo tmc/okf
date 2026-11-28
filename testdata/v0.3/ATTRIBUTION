@@ -1,0 +1,17 @@
+The bundles in this directory (acme_retail, crypto_bitcoin, ga4,
+stackoverflow) are copied unmodified from the bundles/ directory of the
+Open Knowledge Format repository:
+
+	https://github.com/open-knowledge-format/open-knowledge-format
+	commit 527e81a
+
+They are licensed under the Apache License, Version 2.0; see LICENSE.md
+in this directory, copied from the same commit. ../SPEC.md is the OKF
+v0.3 specification from the same commit.
+
+The tests use them as golden OKF v0.3 bundles. To refresh:
+
+	git clone https://github.com/open-knowledge-format/open-knowledge-format spec
+	cp -R spec/bundles/* .
+	cp spec/LICENSE.md .
+	cp spec/SPEC.md ..
