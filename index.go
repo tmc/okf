@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// An IndexEntry is one line of an index.md listing (§6): a link with an optional
+// An IndexEntry is one line of an index.md listing (§8): a link with an optional
 // description.
 type IndexEntry struct {
 	Title       string // display text of the link
@@ -18,14 +18,14 @@ type IndexEntry struct {
 	Description string // optional trailing description
 }
 
-// An IndexSection is a heading-grouped set of entries within an index.md (§6).
+// An IndexSection is a heading-grouped set of entries within an index.md (§8).
 type IndexSection struct {
 	Heading string
 	Entries []IndexEntry
 }
 
-// ParseIndex parses index.md body text into its sections (§6). Frontmatter, if
-// any, is ignored here — its legality is a matter for [Lint].
+// ParseIndex parses index.md body text into its sections (§8). Frontmatter, if
+// any, is ignored here; its legality is a matter for [Lint].
 func ParseIndex(content string) []IndexSection {
 	_, body, ok := SplitFrontmatter(content)
 	if !ok {
@@ -71,7 +71,7 @@ func parseIndexEntry(line string) (IndexEntry, bool) {
 }
 
 // FormatIndex generates the body of an index.md for directory dir within bundle b
-// (§6). dir is a bundle-relative directory ("" for the root). The output lists
+// (§8). dir is a bundle-relative directory ("" for the root). The output lists
 // the directory's immediate concepts and, when present, a "# Subdirectories"
 // section describing each immediate subdirectory. Generation is deterministic:
 // concepts and subdirectories are sorted by ConceptID before rendering, so the
@@ -107,19 +107,30 @@ func FormatIndex(b *Bundle, dir string) string {
 }
 
 // WriteIndexFile generates and writes an index.md for directory dir to disk
-// atomically. dir is bundle-relative ("" for the root). The root index carries
-// the okf_version declaration (§11); non-root indexes carry no frontmatter (§6).
-// It returns [ErrReadOnly] if the bundle was opened with [OpenFS].
+// atomically. dir is bundle-relative ("" for the root). A non-root index has no
+// frontmatter (§8). For the root index, the frontmatter of the existing root
+// index.md is kept byte-for-byte (§8.1: a producer that regenerates index.md
+// MUST keep it), including an older okf_version; when there is none, the new
+// root index declares okf_version [Version]. It returns [ErrReadOnly] if the
+// bundle was opened with [OpenFS].
 func WriteIndexFile(b *Bundle, dir string) error {
 	if b.Root == "" {
 		return &os.PathError{Op: "okf write", Path: path.Join(dir, "index.md"), Err: ErrReadOnly}
 	}
-	body := FormatIndex(b, dir)
+	dir = strings.Trim(path.Clean("/"+dir), "/")
 	var sb strings.Builder
-	if dir == "" || dir == "." {
-		fmt.Fprintf(&sb, "---\n%s: %q\n---\n\n", fieldOKFVersion, Version)
+	if dir == "" {
+		if rf := b.Index(); rf != nil && rf.fm != nil {
+			fm, err := rf.fm.render()
+			if err != nil {
+				return err
+			}
+			sb.WriteString("---\n" + fm + "---\n\n")
+		} else {
+			fmt.Fprintf(&sb, "---\n%s: %q\n---\n\n", fieldOKFVersion, Version)
+		}
 	}
-	sb.WriteString(body)
+	sb.WriteString(FormatIndex(b, dir))
 	rel := path.Join(dir, "index.md")
 	return writeFileAtomic(filepath.Join(b.Root, filepath.FromSlash(rel)), []byte(sb.String()))
 }
@@ -160,7 +171,7 @@ func (b *Bundle) dirChildren(dir string) (concepts []ConceptID, subdirs []string
 	return concepts, subdirs
 }
 
-// subdirDescription resolves a subdirectory's description for the index (§6),
+// subdirDescription resolves a subdirectory's description for the index (§8),
 // using a deterministic precedence: (1) a concept inside the subdir whose leaf
 // name matches the subdir name; else (2) the lexically-first concept in the
 // subdir; else "".

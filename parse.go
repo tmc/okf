@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// ParseConcept reads one OKF concept document from r, assigning it the given
-// ConceptID. It is permissive (§9): a document with no frontmatter, or with a
-// present-but-empty block, parses successfully with an empty type — only a
-// malformed YAML block is an error. Use [Lint] to check conformance.
+// ParseConcept reads one OKF document from r, assigning it the given
+// ConceptID. Only a frontmatter block that is not valid YAML is an error. A
+// document with no frontmatter, or with no type, parses with an empty type;
+// such a file is not a concept (§3.2), which [Bundle] and [Lint] account for.
 func ParseConcept(id ConceptID, r io.Reader) (*Concept, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -21,9 +21,9 @@ func ParseConcept(id ConceptID, r io.Reader) (*Concept, error) {
 	return parseConcept(id, string(data), "")
 }
 
-// ParseConceptFile reads one OKF concept document from a file. The ConceptID is
-// derived from the cleaned path with ".md" removed; pass a path relative to the
-// bundle root for a bundle-correct ID, or use [Open] to parse a whole bundle.
+// ParseConceptFile reads one OKF document from a file. The ConceptID is the
+// cleaned path with ".md" removed; pass a path relative to the bundle root for
+// a bundle-correct ID, or use [Open] to read a whole bundle.
 func ParseConceptFile(name string) (*Concept, error) {
 	data, err := os.ReadFile(name)
 	if err != nil {
@@ -33,31 +33,33 @@ func ParseConceptFile(name string) (*Concept, error) {
 	return parseConcept(id, string(data), name)
 }
 
-// parseConcept builds a Concept from raw file content. A present-but-malformed
-// YAML frontmatter block is an error; everything else is tolerated.
+// parseConcept builds a Concept from file content, reporting a frontmatter
+// block that is not valid YAML as an error.
 func parseConcept(id ConceptID, content, sourcePath string) (*Concept, error) {
-	c := &Concept{ID: id, SourcePath: sourcePath}
-	fm, body, ok := SplitFrontmatter(content)
-	if !ok {
-		c.Body = content
-		return c, nil
+	c := readConcept(id, content, sourcePath)
+	if c.fm != nil && c.fm.err != nil {
+		return nil, fmt.Errorf("okf: parse frontmatter of %q: %w", id, c.fm.err)
 	}
-	c.hadFrontmatter = true
-	c.Body = body
-	node, err := parseNode(fm)
-	if err != nil {
-		return nil, fmt.Errorf("okf: parse frontmatter of %q: %w", id, err)
-	}
-	c.parseable = true
-	c.node = node
 	return c, nil
 }
 
-// WriteConcept writes a concept back to a file, reassembling its frontmatter AST
-// (preserving key order, comments, and unknown keys, §1/§4.1) and its body. The
-// parent directory is created as needed and the write is atomic (temp + rename),
-// so a crash cannot corrupt an existing file. A concept with no frontmatter is
-// written as body only.
+// readConcept builds a Concept from file content and never fails. A block that
+// is not valid YAML is kept as text with its error recorded, so the file
+// round-trips and [Lint] can report it.
+func readConcept(id ConceptID, content, sourcePath string) *Concept {
+	c := &Concept{ID: id, SourcePath: sourcePath}
+	lines, body, ok := splitFrontmatter(content)
+	c.Body = body
+	if ok {
+		c.fm = parseFrontmatter(lines)
+	}
+	return c
+}
+
+// WriteConcept writes a concept to a file. Unedited frontmatter keys are copied
+// from the original text, so unknown keys, key order, and comments survive
+// (§4, §4.1). The parent directory is created as needed and the write is atomic
+// (temp file and rename).
 func WriteConcept(name string, c *Concept) error {
 	out, err := c.render()
 	if err != nil {
@@ -66,11 +68,9 @@ func WriteConcept(name string, c *Concept) error {
 	return writeFileAtomic(name, []byte(out))
 }
 
-// WriteTo writes the concept's on-disk representation — its fenced frontmatter
-// (preserving key order, comments, and unknown keys, §1/§4.1) followed by its
-// body — to w. It implements [io.WriterTo], so a concept can be written to a
-// buffer, stdout, or an http.ResponseWriter, not only a file. Use [WriteConcept]
-// for an atomic write to a named file.
+// WriteTo writes the concept's file content, its fenced frontmatter followed by
+// its body, to w. It implements [io.WriterTo]. Use [WriteConcept] for an atomic
+// write to a named file.
 func (c *Concept) WriteTo(w io.Writer) (int64, error) {
 	out, err := c.render()
 	if err != nil {
@@ -80,28 +80,20 @@ func (c *Concept) WriteTo(w io.Writer) (int64, error) {
 	return int64(n), err
 }
 
-// render reassembles a concept's on-disk text: its frontmatter (fenced) followed
-// by its body.
+// render reassembles a concept's file content.
 func (c *Concept) render() (string, error) {
-	fm, err := renderFrontmatter(c.node)
+	if c.fm == nil {
+		return c.Body, nil
+	}
+	fm, err := c.fm.render()
 	if err != nil {
 		return "", err
 	}
-	var sb strings.Builder
-	if fm != "" {
-		sb.WriteString("---\n")
-		sb.WriteString(fm)
-		sb.WriteString("---\n")
-	}
-	sb.WriteString(c.Body)
-	return sb.String(), nil
+	return "---\n" + fm + "---\n" + c.Body, nil
 }
 
-// conceptID computes the ConceptID of a bundle-relative file path: the path with
-// the ".md" suffix removed (§2). rel is already forward-slash separated — from
-// [Bundle.rel] or, in the [OpenFS] path, from fs.WalkDir, which the io/fs spec
-// guarantees uses slashes — so this stays in the logical "path" domain and never
-// touches "path/filepath".
+// conceptID computes the ConceptID of a bundle-relative, forward-slash file
+// path: the path with the ".md" suffix removed (§2).
 func conceptID(rel string) ConceptID {
 	return ConceptID(strings.TrimSuffix(rel, ".md"))
 }

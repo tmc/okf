@@ -1,40 +1,39 @@
-// Package okf implements the Open Knowledge Format (OKF) v0.1: an open format
-// for representing knowledge as a directory of markdown files with YAML
-// frontmatter.
+// Package okf reads, checks, and writes Open Knowledge Format (OKF) v0.3
+// bundles: directories of Markdown files with YAML frontmatter.
 //
-// OKF is the spec Google Cloud published at
-// https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf
-// (SPEC.md). A vendored copy lives in this package's testdata at
-// testdata/SPEC.md. References below of the form "§N" cite sections of that
-// document.
-//
-// The package owns OKF's structural vocabulary and nothing else — no CLI, no
-// network, no I/O policy beyond reading and writing bundles. It is the single
-// place a future OKF version bump is absorbed.
+// The specification is at
+// https://github.com/open-knowledge-format/open-knowledge-format (SPEC.md).
+// A copy is in testdata/SPEC.md. References of the form "§N" cite its
+// sections.
 //
 // The core notions are:
 //
-//   - A [Bundle] is a directory of concepts (§2, §3), opened from disk with
-//     [Open] or from any fs.FS (embed.FS, a zip, testing/fstest) with [OpenFS].
-//   - A [Concept] is one markdown document; its identity is a [ConceptID], the
-//     bundle-relative path with ".md" removed (§2). It implements
-//     [io.WriterTo].
-//   - [Lint] checks a bundle against the §9 conformance rules.
-//   - [Bundle.Resolve] maps a markdown link target to a ConceptID (§5).
-//   - [ParseIndex]/[FormatIndex] handle index.md (§6); [ParseLog]/[RecordLogEntry]
-//     handle log.md (§7).
-//   - [Concept.SetField]/[Concept.DeleteField] mutate frontmatter through a
-//     yaml.Node so key order, comments, and unknown keys survive a round-trip
-//     (§1, §4.1).
+//   - A [Bundle] is a directory tree of concepts (§2, §3), opened from disk
+//     with [Open] or from any fs.FS with [OpenFS]. Files are classified by the
+//     §3.2 rules: a .md file without a type is not a concept.
+//   - A [Concept] is one Markdown document, identified by a [ConceptID], its
+//     bundle-relative path without ".md" (§2).
+//   - [Lint] checks a bundle. Only §11.1 violations are errors; the cases a
+//     consumer must accept (§11.2) are warnings.
+//   - [Bundle.Resolve] and [Bundle.ResolvePath] apply the §6 link and path
+//     rules; [Bundle.Links] and [Bundle.Edges] return the bundle graph (§6.4).
+//   - [Concept.Trust] computes the trust tier from current verification events
+//     only (§5.3); [Concept.Stale] and [Bundle.Current] apply the lifecycle
+//     fields (§5.4, §5.5).
+//   - [ParseIndex]/[FormatIndex]/[WriteIndexFile] handle index.md (§8), and
+//     [ParseLog]/[RecordLogEntry] handle log.md (§9).
 //
-// Frontmatter round-trip fidelity is the package's defining property: a concept
-// holds its frontmatter as the yaml.v3 AST, so importing, editing one field, and
-// writing back leaves every other key, its order, and its comments byte-for-byte
-// unchanged — the diffability OKF is built for (§1).
+// A producer that edits a file must keep the keys it does not know (§4.1).
+// A Concept keeps its frontmatter's original text, and writing it copies every
+// top-level key that was not edited, so unknown keys at any level, key order,
+// comments, and quoting are unchanged.
 //
-// Supported version: OKF v0.1. The only non-standard-library dependency is
-// gopkg.in/yaml.v3.
+// Writers declare okf_version "0.3". Readers accept 0.1, 0.2, 0.3, and no
+// version. For 0.2 or earlier, or no version, a path field that does not
+// resolve from its file is tried from the bundle root (§12.1), and links under a
+// v0.1 "Citations" heading are not graph edges. An unknown version is read
+// with the v0.3 rules (§12).
 package okf
 
-// Version is the OKF specification version this package implements.
-const Version = "0.1"
+// Version is the OKF specification version this package writes.
+const Version = "0.3"

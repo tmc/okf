@@ -6,14 +6,14 @@ import (
 	"strings"
 )
 
-// A LogEntry is one bullet within a log.md date group (§7).
+// A LogEntry is one bullet within a log.md date group (§9).
 type LogEntry struct {
 	Date string // ISO 8601 YYYY-MM-DD
 	Text string // entry prose, e.g. "**Update**: …"
 }
 
 // ParseLog parses log.md content into its entries, preserving document order
-// (newest first, §7). Lines that are not under a date heading are ignored.
+// (newest first, §9). Lines that are not under a date heading are ignored.
 func ParseLog(content string) []LogEntry {
 	var entries []LogEntry
 	date := ""
@@ -41,14 +41,14 @@ func bulletText(line string) string {
 	return ""
 }
 
-// RecordLogEntry inserts a dated entry into a log.md, keeping §7's reverse-
+// RecordLogEntry inserts a dated entry into a log.md, keeping §9's reverse-
 // chronological order: today's date group goes at the top, and if a group for
 // date already exists it is merged into rather than duplicated. The new entry is
 // added as the first bullet of its day. The file is created if absent and is
 // rewritten atomically (temp file + rename) so a crash cannot corrupt it.
 //
 // date must be ISO 8601 YYYY-MM-DD; text is the entry prose (the conventional
-// leading bold word such as "**Update**" is the caller's to include, §7).
+// leading bold word such as "**Update**" is the caller's to include, §9).
 func RecordLogEntry(logPath, date, text string) error {
 	var existing string
 	if data, err := os.ReadFile(logPath); err == nil {
@@ -118,7 +118,7 @@ func parseLogGroups(body string) []logGroup {
 	return groups
 }
 
-// renderLog renders a title and date groups back to log.md text (§7).
+// renderLog renders a title and date groups back to log.md text (§9).
 func renderLog(title string, groups []logGroup) string {
 	var sb strings.Builder
 	if title != "" {

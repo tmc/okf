@@ -2,88 +2,87 @@ package okf
 
 import (
 	"cmp"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
-// Severity classifies a lint [Issue]. The §9 conformance rules are errors;
-// everything else OKF tells consumers to tolerate is a warning.
+// Severity classifies a lint [Issue]. A violation of the §11.1 bundle
+// conformance rules is an error; every case that §11.2 tells consumers to
+// accept is a warning.
 type Severity string
 
 const (
-	// SeverityError marks a §9 conformance violation: the bundle is not
-	// conformant. Named SeverityError, not Error, so it does not read as the
-	// error interface at call sites (if is.Severity == okf.SeverityError).
+	// SeverityError marks a §11.1 conformance violation: the bundle is not
+	// conformant.
 	SeverityError Severity = "error"
-	// SeverityWarning marks soft guidance: the bundle is still conformant (§9).
+	// SeverityWarning marks a finding that leaves the bundle conformant.
 	SeverityWarning Severity = "warning"
 )
 
 // An Issue is a single finding from [Lint].
 type Issue struct {
 	File     string   // bundle-relative file the issue concerns
-	Rule     string   // short rule identifier, e.g. "type-required"
+	Rule     string   // short rule identifier, e.g. "frontmatter-parse"
 	Detail   string   // human-readable explanation
-	Severity Severity // SeverityError fails conformance; SeverityWarning is soft guidance
+	Severity Severity // SeverityError fails conformance; SeverityWarning does not
 }
 
-// Lint checks a bundle against the OKF v0.1 conformance rules (§9) and returns
-// every issue found, sorted by file then rule for deterministic output.
+// Versions lists the OKF versions this package reads. A bundle that declares
+// another version is read best-effort with the current rules (§12).
+var Versions = []string{"0.1", "0.2", "0.3"}
+
+// Lint checks a bundle against OKF v0.3 and returns every issue found, sorted
+// by file, rule, and detail.
 //
-// Hard rules (Severity Error, a non-conformant bundle):
+// Errors (the bundle is not conformant, §11.1):
 //
-//  1. Every non-reserved .md file has a parseable YAML frontmatter block.
-//  2. Every such block has a non-empty type (§4.1).
-//  3. A present index.md/log.md follows §6/§7 structure (no frontmatter in a
-//     non-root index except okf_version; ## YYYY-MM-DD date headings in a log).
+//   - frontmatter-parse: a .md file's frontmatter does not parse as a YAML
+//     mapping (§4).
+//   - index-frontmatter: a non-root index.md has frontmatter, or the root
+//     index.md frontmatter is not a mapping (§8, §8.1).
+//   - log-frontmatter, log-date: a log.md has frontmatter or a date heading
+//     that is not YYYY-MM-DD (§9).
 //
-// Soft guidance (Severity Warning, never fails conformance per §9): a missing
-// title, a broken cross-link, an unrecognized okf_version, and a link whose
-// casing differs from its target's on-disk casing.
+// Warnings (the bundle stays conformant, §11.2):
+//
+//   - frontmatter-missing, type-required: a .md file that is not a concept
+//     because it has no frontmatter or no type (§3.2 rule 2).
+//   - title-missing: a concept has no title.
+//   - broken-link, link-case: a link to a concept that is not in the bundle,
+//     possibly because of a case difference (§6, §6.1).
+//   - empty-value: a defined key is null, "", or [] (§11.2 rule 1).
+//   - not-a-list: a list field holds one item without a list (§11.2 rule 2).
+//   - entry-missing-key: a family entry lacks a required key and is ignored
+//     (§11.2 rule 3).
+//   - status-unknown: status is outside its vocabulary (§5.4, §11.2 rule 4).
+//   - timestamp, actor: a malformed timestamp (§5) or actor (§7).
+//   - superseded-by: superseded_by without status deprecated, or not naming a
+//     concept (§5.4).
+//   - not-attestable: an Attested Computation without a runtime, an attester,
+//     or a computation (§10.2, §10.3).
+//   - okf-version, okf-version-missing, okf-version-unquoted: the root
+//     okf_version is unknown, absent, or not a quoted string (§8.1, §12).
 func Lint(b *Bundle) []Issue {
 	var issues []Issue
-
 	for _, id := range b.IDs() {
-		c := b.Concepts[id]
-		file := string(id) + ".md"
-
-		// Rule 1: a present, parseable YAML frontmatter block (§9). A present but
-		// empty or non-mapping block is "parseable" — its real defect is rule 2.
-		if !c.hadFrontmatter || !c.parseable {
-			issues = append(issues, Issue{file, "frontmatter-parse", "missing or unparseable YAML frontmatter block", SeverityError})
-			continue
-		}
-
-		// Rule 2: non-empty type.
-		if strings.TrimSpace(c.Type()) == "" {
-			issues = append(issues, Issue{file, "type-required", "frontmatter has no non-empty 'type' field", SeverityError})
-		}
-
-		// Soft: recommended title (§4.1).
-		if strings.TrimSpace(c.Title()) == "" {
-			issues = append(issues, Issue{file, "title-missing", "concept has no 'title' (recommended)", SeverityWarning})
-		}
-
-		// Soft: broken cross-links and casing mismatches (§5/§9).
-		issues = append(issues, b.linkIssues(id, c)...)
+		issues = append(issues, b.conceptIssues(id, b.Concepts[id])...)
 	}
-
-	// Rule 3: reserved files.
-	for _, path := range sortedReservedPaths(b) {
-		issues = append(issues, b.reservedIssues(b.Reserved[path])...)
+	for _, rel := range sortedKeys(b.Skipped) {
+		issues = append(issues, skippedIssues(rel, b.Skipped[rel])...)
 	}
-
-	// Soft: okf_version recognition (§11).
-	if b.Version != "" && b.Version != Version {
-		issues = append(issues, Issue{"index.md", "okf-version", "declared okf_version " + b.Version + " is not recognized (this tool implements " + Version + "); attempting best-effort consumption", SeverityWarning})
+	for _, rel := range sortedKeys(b.Reserved) {
+		issues = append(issues, reservedIssues(b.Reserved[rel])...)
 	}
-
+	issues = append(issues, versionIssues(b)...)
 	sortIssues(issues)
 	return issues
 }
 
-// Conformant reports whether a set of issues contains no §9 violations.
+// Conformant reports whether a set of issues contains no §11.1 violations.
 func Conformant(issues []Issue) bool {
 	for _, i := range issues {
 		if i.Severity == SeverityError {
@@ -93,34 +92,166 @@ func Conformant(issues []Issue) bool {
 	return true
 }
 
-// linkIssues reports broken §5 links and casing mismatches in a concept's body.
+// skippedIssues reports a .md file that is not a concept (§3.2 rule 2). A
+// frontmatter block that does not parse as a mapping is a conformance error
+// (§11.1 rule 1) wherever it occurs.
+func skippedIssues(rel string, c *Concept) []Issue {
+	switch {
+	case c.fm == nil:
+		return []Issue{{rel, "frontmatter-missing", "no frontmatter, so not a concept (§3.2)", SeverityWarning}}
+	case !c.fm.mapping():
+		return []Issue{{rel, "frontmatter-parse", "frontmatter does not parse as a YAML mapping (§4, §11.1)", SeverityError}}
+	}
+	return []Issue{{rel, "type-required", "frontmatter has no non-empty 'type', so not a concept (§3.2)", SeverityWarning}}
+}
+
+// conceptIssues reports the warnings for one concept.
+func (b *Bundle) conceptIssues(id ConceptID, c *Concept) []Issue {
+	file := string(id) + ".md"
+	var issues []Issue
+	warn := func(rule, format string, args ...any) {
+		issues = append(issues, Issue{file, rule, fmt.Sprintf(format, args...), SeverityWarning})
+	}
+	n := c.node()
+
+	if strings.TrimSpace(c.Title()) == "" {
+		warn("title-missing", "concept has no 'title'")
+	}
+	for _, key := range definedKeys {
+		if v := getField(n, key); v != nil && isAbsent(v) {
+			warn("empty-value", "'%s' is empty; read as absent (§11.2)", key)
+		}
+	}
+	for _, key := range []string{fieldTags, fieldSources, fieldParameters} {
+		if v := getField(n, key); v != nil && !isAbsent(v) && v.Kind != yaml.SequenceNode {
+			warn("not-a-list", "'%s' is one item, not a list; read as a list of one (§11.2)", key)
+		}
+	}
+	lintFamilies(n, warn)
+
+	status := c.Status()
+	switch status {
+	case StatusDraft, StatusStable, StatusDeprecated:
+	default:
+		warn("status-unknown", "status %q is not draft, stable, or deprecated; not current (§5.4)", status)
+	}
+	if v := c.SupersededBy(); v != "" {
+		if status != StatusDeprecated {
+			warn("superseded-by", "superseded_by has a meaning only with status deprecated (§5.4)")
+		} else if _, ok := b.supersededBy(id, c); !ok {
+			warn("superseded-by", "superseded_by %q does not name a concept in the bundle (§5.4)", v)
+		}
+	}
+	if c.Type() == TypeAttestedComputation && !b.Attestable(id) {
+		warn("not-attestable", "%s", attestReason(b, id, c))
+	}
+	issues = append(issues, b.linkIssues(id, c)...)
+	return issues
+}
+
+// definedKeys are the top-level keys this specification defines, other than
+// type, whose empty values §11.2 rule 1 reads as absent.
+var definedKeys = []string{
+	fieldTitle, fieldDescription, fieldResource, fieldTags, fieldSources,
+	fieldUsageWindow, fieldGenerated, fieldVerified, fieldStatus,
+	fieldSupersededBy, fieldStaleAfter, fieldRuntime, fieldParameters,
+	fieldComputation, fieldExecutor, fieldAttester,
+}
+
+// lintFamilies reports malformed entries of the provenance, trust, lifecycle,
+// and computation families (§5, §10.2).
+func lintFamilies(n *yaml.Node, warn func(rule, format string, args ...any)) {
+	checkTime := func(key string, v *yaml.Node) {
+		if isAbsent(v) {
+			return
+		}
+		if _, err := timestampNode(v); err != nil {
+			warn("timestamp", "%s %q is not an RFC 3339 date-time with offset or full-date (§5)", key, scalarValue(v))
+		}
+	}
+	checkActor := func(key string, v *yaml.Node) {
+		if a := Actor(scalarValue(v)); a != "" && !a.Valid() {
+			warn("actor", "%s %q is not <producer>/<version> or <scheme>:<id> (§7)", key, a)
+		}
+	}
+	checkWindow := func(key string, w *yaml.Node) {
+		if isMapping(w) {
+			checkTime(key+".from", getField(w, "from"))
+			checkTime(key+".to", getField(w, "to"))
+		}
+	}
+
+	if g := getField(n, fieldGenerated); !isAbsent(g) {
+		if !isMapping(g) || scalarValue(getField(g, "by")) == "" {
+			warn("entry-missing-key", "generated has no 'by'; ignored (§5.2)")
+		} else {
+			checkActor("generated.by", getField(g, "by"))
+			checkTime("generated.at", getField(g, "at"))
+		}
+	}
+	for i, ev := range listItems(getField(n, fieldVerified)) {
+		key := fmt.Sprintf("verified[%d]", i)
+		if !isMapping(ev) || scalarValue(getField(ev, "by")) == "" || isAbsent(getField(ev, "at")) {
+			warn("entry-missing-key", "%s needs both 'by' and 'at'; ignored (§5.2)", key)
+			continue
+		}
+		checkActor(key+".by", getField(ev, "by"))
+		checkTime(key+".at", getField(ev, "at"))
+	}
+	for i, s := range listItems(getField(n, fieldSources)) {
+		key := fmt.Sprintf("sources[%d]", i)
+		if !isMapping(s) || scalarValue(getField(s, fieldResource)) == "" {
+			warn("entry-missing-key", "%s has no 'resource'; ignored (§5.1)", key)
+			continue
+		}
+		checkActor(key+".author", getField(s, "author"))
+		checkTime(key+".last_modified", getField(s, "last_modified"))
+		checkWindow(key+".usage_window", getField(s, fieldUsageWindow))
+	}
+	checkWindow(fieldUsageWindow, getField(n, fieldUsageWindow))
+	checkTime(fieldStaleAfter, getField(n, fieldStaleAfter))
+	for i, p := range listItems(getField(n, fieldParameters)) {
+		if !isMapping(p) || scalarValue(getField(p, "name")) == "" || scalarValue(getField(p, "type")) == "" {
+			warn("entry-missing-key", "parameters[%d] needs both 'name' and 'type'; ignored (§10.2)", i)
+		}
+	}
+}
+
+// attestReason explains why an Attested Computation is not attestable.
+func attestReason(b *Bundle, id ConceptID, c *Concept) string {
+	switch {
+	case c.scalar(fieldRuntime) == "":
+		return "Attested Computation has no 'runtime' (§10.2)"
+	case scalarValue(getField(getField(c.node(), fieldAttester), fieldResource)) == "":
+		return "Attested Computation has no 'attester.resource' (§10.2)"
+	case c.scalar(fieldComputation) != "":
+		return fmt.Sprintf("computation %q is not a file in the bundle (§10.3)", c.scalar(fieldComputation))
+	}
+	return "no fenced code block in the Computation section (§10.3)"
+}
+
+// linkIssues reports links to concepts that are not in the bundle.
 func (b *Bundle) linkIssues(id ConceptID, c *Concept) []Issue {
 	var issues []Issue
 	file := string(id) + ".md"
 	seen := make(map[ConceptID]bool)
-	for _, target := range bodyLinkTargets(c.Body) {
-		resolved, ok := resolveID(id, target)
-		if !ok || seen[resolved] {
+	for _, target := range bodyLinkTargets(c.Body, legacyVersion(b.Version)) {
+		resolved, ok := b.Resolve(id, target)
+		if !ok || seen[resolved] || b.Concepts[resolved] != nil || b.exists(string(resolved)+".md") {
 			continue
 		}
 		seen[resolved] = true
-
-		match, found := b.matchFold(resolved)
-		switch {
-		case !found:
-			issues = append(issues, Issue{file, "broken-link", "link to '" + string(resolved) + "' has no target concept (tolerated, §9)", SeverityWarning})
-		case match != resolved:
-			issues = append(issues, Issue{file, "link-case", "link '" + string(resolved) + "' differs in casing from target '" + string(match) + "' (collides on case-insensitive filesystems)", SeverityWarning})
+		if match, found := b.matchFold(resolved); found {
+			issues = append(issues, Issue{file, "link-case", "link '" + string(resolved) + "' differs only in case from concept '" + string(match) + "'; paths are case-sensitive (§6)", SeverityWarning})
+			continue
 		}
+		issues = append(issues, Issue{file, "broken-link", "link to '" + string(resolved) + "' has no target concept (accepted, §6.1)", SeverityWarning})
 	}
 	return issues
 }
 
-// reservedIssues validates a present index.md or log.md (§6/§7).
-func (b *Bundle) reservedIssues(rf *ReservedFile) []Issue {
-	if rf == nil {
-		return nil
-	}
+// reservedIssues validates a present index.md or log.md (§8, §9).
+func reservedIssues(rf *ReservedFile) []Issue {
 	switch rf.Name {
 	case "index.md":
 		return lintIndex(rf)
@@ -130,42 +261,49 @@ func (b *Bundle) reservedIssues(rf *ReservedFile) []Issue {
 	return nil
 }
 
-// lintIndex enforces §6: an index.md contains no frontmatter, except the root
-// index which may declare okf_version (§11).
+// lintIndex enforces §8: an index.md in a subdirectory has no frontmatter, and
+// the bundle-root index.md may have frontmatter that is a mapping (§8.1). Any
+// key is permitted there, extension keys included.
 func lintIndex(rf *ReservedFile) []Issue {
-	// Key on the fence, not the parsed node: a non-mapping or malformed block
-	// (e.g. "---\n- a\n---") leaves Frontmatter nil yet is still illegal
-	// frontmatter for a non-root index.
-	if !rf.hasFence {
+	switch {
+	case rf.fm == nil:
 		return nil
-	}
-	if !rf.Root {
-		return []Issue{{rf.Path, "index-frontmatter", "non-root index.md must not contain frontmatter (§6)", SeverityError}}
-	}
-	// Root index: a fence is permitted but must be a mapping declaring only
-	// okf_version (§11).
-	keys := rf.frontmatterKeys()
-	if keys == nil {
-		return []Issue{{rf.Path, "index-frontmatter", "root index.md frontmatter must be a mapping declaring okf_version (§11)", SeverityError}}
-	}
-	for _, key := range keys {
-		if key != fieldOKFVersion {
-			return []Issue{{rf.Path, "index-frontmatter", "root index.md frontmatter may only declare okf_version (§11), found '" + key + "'", SeverityError}}
-		}
+	case !rf.Root:
+		return []Issue{{rf.Path, "index-frontmatter", "index.md in a subdirectory must not have frontmatter (§8)", SeverityError}}
+	case !rf.fm.mapping():
+		return []Issue{{rf.Path, "index-frontmatter", "bundle-root index.md frontmatter does not parse as a YAML mapping (§8.1)", SeverityError}}
 	}
 	return nil
 }
 
-// lintLog enforces §7: a log's date-group headings use the ## YYYY-MM-DD form.
+// versionIssues reports on the okf_version of the bundle-root index.md
+// (§8.1, §12).
+func versionIssues(b *Bundle) []Issue {
+	rf := b.Index()
+	if rf == nil || rf.node() == nil || getField(rf.node(), fieldOKFVersion) == nil {
+		return []Issue{{"index.md", "okf-version-missing", "bundle-root index.md does not declare okf_version (§8.1)", SeverityWarning}}
+	}
+	v := getField(rf.node(), fieldOKFVersion)
+	var issues []Issue
+	if v.Kind == yaml.ScalarNode && v.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) == 0 {
+		issues = append(issues, Issue{"index.md", "okf-version-unquoted", "okf_version should be a quoted string, e.g. okf_version: \"0.3\" (§4, §8.1)", SeverityWarning})
+	}
+	if !slices.Contains(Versions, b.Version) {
+		issues = append(issues, Issue{"index.md", "okf-version", fmt.Sprintf("okf_version %q is not one of %s; read best-effort with v%s rules (§12)", b.Version, strings.Join(Versions, ", "), Version), SeverityWarning})
+	}
+	return issues
+}
+
+// lintLog enforces §9: a log.md has no frontmatter, and its date headings use
+// the YYYY-MM-DD form.
 //
-// §7 mandates that form but does not forbid other ## subheadings in a log, and
-// §9's permissive model says consumers should not reject over soft structure. So
-// a ## heading that is clearly meant as a date (it begins with a digit) but is
-// malformed is an Error; any other ## heading is left alone.
+// §9 does not forbid other ## subheadings in a log, so a ## heading that is
+// shaped like a date but is not YYYY-MM-DD is an error, and any other ##
+// heading is left alone.
 func lintLog(rf *ReservedFile) []Issue {
 	var issues []Issue
-	if rf.hasFence {
-		issues = append(issues, Issue{rf.Path, "log-frontmatter", "log.md must not contain frontmatter (§7)", SeverityError})
+	if rf.fm != nil {
+		issues = append(issues, Issue{rf.Path, "log-frontmatter", "log.md must not have frontmatter (§9)", SeverityError})
 	}
 	for line := range strings.SplitSeq(rf.Body, "\n") {
 		after, ok := strings.CutPrefix(strings.TrimRight(line, " \t\r"), "## ")
@@ -174,25 +312,21 @@ func lintLog(rf *ReservedFile) []Issue {
 		}
 		date := strings.TrimSpace(after)
 		if looksLikeDate(date) && !isISODate(date) {
-			issues = append(issues, Issue{rf.Path, "log-date", "log date heading '" + date + "' is not ## YYYY-MM-DD (§7)", SeverityError})
+			issues = append(issues, Issue{rf.Path, "log-date", "log date heading '" + date + "' is not ## YYYY-MM-DD (§9)", SeverityError})
 		}
 	}
 	return issues
 }
 
-// looksLikeDate reports whether a heading is plausibly a malformed date group —
-// a near-ISO date a producer got slightly wrong — as opposed to a prose
-// subheading such as "## Notes" or a numbered/year heading such as "## 1.
-// Summary" or "## 2026 Roadmap". It requires a digit-separated triple
-// (e.g. 2026/5/28 or 2026.05.28), so only genuine date attempts are flagged for
-// the §7 ## YYYY-MM-DD rule; everything else is left alone (§9 permissiveness).
+// looksLikeDate reports whether a heading is plausibly a malformed date group,
+// a digit-separated triple such as 2026/5/28 or 2026.05.28, as opposed to a
+// prose subheading such as "## Notes" or "## 2026 Roadmap".
 func looksLikeDate(s string) bool {
 	return dateLikeHeading.MatchString(s)
 }
 
-// dateLikeHeading matches a heading shaped like a date with any common separator
-// (digits-sep-digits-sep-digits), used to distinguish a malformed date group
-// from ordinary prose. The ISO form is the strict subset isISODate accepts.
+// dateLikeHeading matches a heading shaped like a date with any common
+// separator.
 var dateLikeHeading = regexp.MustCompile(`^[0-9]{2,4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$`)
 
 // isISODate reports whether s is a YYYY-MM-DD date.
@@ -211,14 +345,14 @@ func isISODate(s string) bool {
 	return true
 }
 
-// sortedReservedPaths returns the bundle's reserved-file paths in lexical order.
-func sortedReservedPaths(b *Bundle) []string {
-	paths := make([]string, 0, len(b.Reserved))
-	for p := range b.Reserved {
-		paths = append(paths, p)
+// sortedKeys returns the keys of m in lexical order.
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	slices.Sort(paths)
-	return paths
+	slices.Sort(keys)
+	return keys
 }
 
 // String renders an issue as one line: "file: [severity] rule: detail".

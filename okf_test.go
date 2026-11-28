@@ -90,8 +90,8 @@ func TestParseConceptPermissive(t *testing.T) {
 			if c.Type() != tt.wantType {
 				t.Errorf("Type() = %q, want %q", c.Type(), tt.wantType)
 			}
-			if c.hadFrontmatter != tt.wantFM {
-				t.Errorf("hadFrontmatter = %v, want %v", c.hadFrontmatter, tt.wantFM)
+			if (c.fm != nil) != tt.wantFM {
+				t.Errorf("has frontmatter = %v, want %v", c.fm != nil, tt.wantFM)
 			}
 			if tt.wantBody != "" && c.Body != tt.wantBody {
 				t.Errorf("Body = %q, want %q", c.Body, tt.wantBody)
@@ -131,6 +131,7 @@ func TestLintReportsHardRules(t *testing.T) {
 		"good.md":         "---\ntype: Metric\ntitle: Good\n---\nbody\n",
 		"notype.md":       "---\ntitle: No type\n---\nbody\n",
 		"nofm.md":         "# Just body, no frontmatter\n",
+		"list.md":         "---\n- not\n- a mapping\n---\nbody\n",
 		"index.md":        "# Catalog\n\n* [Good](good.md) - a good one\n",
 		"nested/index.md": "---\ntype: Sneaky\n---\n# Nested\n",
 		"log.md":          "# Log\n\n## 2026/5/28\n\n* Created.\n",
@@ -140,11 +141,14 @@ func TestLintReportsHardRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	issues := Lint(b)
+	// v0.3 §3.2, §11.1: a .md file without frontmatter or without type is not
+	// a concept and does not affect conformance; validators warn.
 	wantRules := map[string]Severity{
-		"type-required":     SeverityError, // notype.md
-		"frontmatter-parse": SeverityError, // nofm.md
-		"index-frontmatter": SeverityError, // nested/index.md
-		"log-date":          SeverityError, // log.md bad date
+		"type-required":       SeverityWarning, // notype.md
+		"frontmatter-missing": SeverityWarning, // nofm.md
+		"frontmatter-parse":   SeverityError,   // list.md: not a mapping
+		"index-frontmatter":   SeverityError,   // nested/index.md
+		"log-date":            SeverityError,   // log.md bad date
 	}
 	for rule, sev := range wantRules {
 		if !hasRule(issues, rule, sev) {
@@ -165,9 +169,14 @@ func TestOpenTolerantOfMalformedYAML(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open should tolerate a malformed concept, got: %v", err)
 	}
-	c := b.Concepts["bad"]
+	// A file whose frontmatter does not parse has no type, so it is not a
+	// concept (§3.2), but its text is kept.
+	if b.Concepts["bad"] != nil {
+		t.Error("malformed file is in Concepts; want it in Skipped (§3.2)")
+	}
+	c := b.Skipped["bad.md"]
 	if c == nil {
-		t.Fatal("malformed concept was dropped instead of kept (§9)")
+		t.Fatal("malformed file was dropped instead of kept")
 	}
 	if !strings.Contains(c.Body, "# Body kept") {
 		t.Errorf("malformed concept lost its body: %q", c.Body)
@@ -305,7 +314,7 @@ func TestSplitFrontmatterFenceWithTrailingSpace(t *testing.T) {
 
 func TestLintNonRootIndexNonMappingFrontmatter(t *testing.T) {
 	// A non-mapping frontmatter block (a YAML list) in a non-root index is still
-	// illegal frontmatter (§6) and must not slip through as "no frontmatter".
+	// illegal frontmatter (§8) and must not slip through as "no frontmatter".
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
 		"a.md":         "---\ntype: T\n---\nbody\n",
@@ -322,7 +331,7 @@ func TestLintNonRootIndexNonMappingFrontmatter(t *testing.T) {
 
 func TestLintLogVersionHeadingNotFlagged(t *testing.T) {
 	// A digit-leading prose heading (## 2026 Roadmap, ## 1. Summary) is not a
-	// malformed date and must not fail conformance (§9 permissiveness).
+	// malformed date and must not fail conformance (§11.2).
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
 		"a.md":   "---\ntype: T\n---\nbody\n",

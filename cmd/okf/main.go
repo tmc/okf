@@ -17,15 +17,19 @@ func main() {
 	}
 
 	cmd, args := flag.Arg(0), flag.Args()[1:]
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	fs.Usage = usage
+	strict := fs.Bool("strict", false, "with lint: fail on warnings too")
+	fs.Parse(args)
 	dir := "."
-	if len(args) > 0 {
-		dir = args[0]
+	if fs.NArg() > 0 {
+		dir = fs.Arg(0)
 	}
 
 	var err error
 	switch cmd {
 	case "lint":
-		err = runLint(dir)
+		err = runLint(dir, *strict)
 	case "index":
 		err = runIndex(dir)
 	case "view":
@@ -42,11 +46,12 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: okf <command> [dir]
+	fmt.Fprint(os.Stderr, `usage: okf <command> [-strict] [dir]
 
 Commands:
-  lint     check a bundle for OKF v0.1 conformance (§9); exit non-zero on failure
-  index    print the generated root index.md for a bundle (§6)
+  lint     check a bundle against OKF v0.3; exit 1 if it is not conformant
+           (§11.1), or with -strict if there are any warnings
+  index    print the generated root index.md for a bundle (§8)
   view     list a bundle's concepts by ID with their type and title
 
 dir defaults to the current directory.
@@ -54,8 +59,9 @@ dir defaults to the current directory.
 }
 
 // runLint opens the bundle, prints each issue, and returns an error (causing a
-// non-zero exit) when the bundle is not conformant — suitable for CI.
-func runLint(dir string) error {
+// non-zero exit) when the bundle is not conformant, or when strict is set and
+// there are warnings.
+func runLint(dir string, strict bool) error {
 	b, err := okf.Open(dir)
 	if err != nil {
 		return err
@@ -66,8 +72,11 @@ func runLint(dir string) error {
 	}
 	errs, warns := count(issues)
 	fmt.Printf("\n%d error(s), %d warning(s)\n", errs, warns)
-	if !okf.Conformant(issues) {
+	switch {
+	case !okf.Conformant(issues):
 		return fmt.Errorf("bundle is not conformant")
+	case strict && warns > 0:
+		return fmt.Errorf("%d warning(s) with -strict", warns)
 	}
 	return nil
 }
@@ -83,7 +92,7 @@ func runIndex(dir string) error {
 }
 
 // runView lists the bundle's concepts as an agent would see them: by stable ID,
-// with type and title, for progressive disclosure (§6).
+// with type and title, for progressive disclosure (§8).
 func runView(dir string) error {
 	b, err := okf.Open(dir)
 	if err != nil {

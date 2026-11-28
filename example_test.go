@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing/fstest"
+	"time"
 
 	"github.com/tmc/okf"
 )
@@ -27,7 +28,7 @@ func ExampleOpen() {
 // returned bundle is read-only.
 func ExampleOpenFS() {
 	fsys := fstest.MapFS{
-		"index.md":         {Data: []byte("---\nokf_version: \"0.1\"\n---\n")},
+		"index.md":         {Data: []byte("---\nokf_version: \"0.3\"\n---\n")},
 		"tables/orders.md": {Data: []byte("---\ntype: BigQuery Table\ntitle: Orders\n---\n")},
 	}
 	bundle, err := okf.OpenFS(fsys)
@@ -108,4 +109,44 @@ Body.
 	// title: Orders
 	// ---
 	// Body.
+}
+
+// A verification counts toward the trust tier only if it is at or after
+// generated.at (§5.3). After an agent rewrites a reviewed concept, the earlier
+// human sign-off is history until someone confirms the new content.
+func ExampleConcept_Trust() {
+	c, err := okf.ParseConcept("metrics/revenue", strings.NewReader(`---
+type: Metric
+generated: { by: reference_agent/gemini-2.5-pro, at: "2026-06-20T14:00:00Z" }
+verified: { by: "human:ahormati", at: "2026-06-25T09:00:00Z" }
+---
+`))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(c.Trust())
+
+	c.SetGenerated("reference_agent/gemini-3", time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
+	fmt.Println(c.Trust())
+
+	c.AddVerification("process:finance-nightly", time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC))
+	fmt.Println(c.Trust())
+	// Output:
+	// human-reviewed
+	// unverified
+	// machine-confirmed
+}
+
+// Current follows superseded_by from a deprecated concept to its replacement
+// (§5.4).
+func ExampleBundle_Current() {
+	b, err := okf.Open(filepath.Join("testdata", "v0.3", "acme_retail"))
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(b.Concepts["metrics/gross-margin-legacy"].Status())
+	fmt.Println(b.Current("metrics/gross-margin-legacy"))
+	// Output:
+	// deprecated
+	// metrics/gross-margin true
 }

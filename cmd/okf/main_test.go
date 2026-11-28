@@ -51,13 +51,16 @@ func TestCLILintConformant(t *testing.T) {
 func TestCLILintNonConformant(t *testing.T) {
 	bin := buildOnce(t)
 	dir := t.TempDir()
-	mustWrite(t, filepath.Join(dir, "bad.md"), "---\ntitle: no type\n---\nbody\n")
+	// v0.3 §11.1: a block that does not parse as a YAML mapping fails
+	// conformance. (A file without type is only a warning; see
+	// TestCLILintStrict.)
+	mustWrite(t, filepath.Join(dir, "bad.md"), "---\n- not a mapping\n---\nbody\n")
 	out, exit := run(t, bin, "lint", dir)
 	if exit != 1 {
 		t.Fatalf("lint exit = %d, want 1\n%s", exit, out)
 	}
-	if !strings.Contains(out, "type-required") {
-		t.Errorf("lint output missing type-required error:\n%s", out)
+	if !strings.Contains(out, "frontmatter-parse") {
+		t.Errorf("lint output missing frontmatter-parse error:\n%s", out)
 	}
 }
 
@@ -97,5 +100,29 @@ func mustWrite(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCLILintStrict(t *testing.T) {
+	bin := buildOnce(t)
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "index.md"), "---\nokf_version: \"0.3\"\n---\n")
+	mustWrite(t, filepath.Join(dir, "README.md"), "# Not a concept\n")
+	mustWrite(t, filepath.Join(dir, "a.md"), "---\ntype: T\ntitle: A\n---\n")
+
+	// A .md file without frontmatter is skipped with a warning (§3.2).
+	out, exit := run(t, bin, "lint", dir)
+	if exit != 0 || !strings.Contains(out, "0 error(s), 1 warning(s)") {
+		t.Fatalf("lint exit = %d, want 0 with one warning\n%s", exit, out)
+	}
+	out, exit = run(t, bin, "lint", "-strict", dir)
+	if exit != 1 || !strings.Contains(out, "frontmatter-missing") {
+		t.Fatalf("lint -strict exit = %d, want 1 with frontmatter-missing\n%s", exit, out)
+	}
+
+	// The upstream v0.3 sample bundle is clean even with -strict.
+	golden := filepath.Join("..", "..", "testdata", "v0.3", "acme_retail")
+	if out, exit := run(t, bin, "lint", "-strict", golden); exit != 0 {
+		t.Fatalf("lint -strict acme_retail exit = %d, want 0\n%s", exit, out)
 	}
 }
