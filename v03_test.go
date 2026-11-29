@@ -432,6 +432,23 @@ func TestResolveIsCaseSensitive(t *testing.T) {
 	}
 }
 
+// TestLinkCaseFindsSkippedFiles checks that a link differing only in case from
+// a Markdown file that is not a concept (no type) is reported as link-case, not
+// as a broken link.
+func TestLinkCaseFindsSkippedFiles(t *testing.T) {
+	b, err := OpenFS(fstest.MapFS{
+		"notes/Draft.md": {Data: []byte("---\ntitle: Draft\n---\n")},
+		"a.md":           {Data: []byte("---\ntype: T\ntitle: A\n---\nSee [d](notes/draft.md).\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := Lint(b)
+	if !hasRule(issues, "link-case", SeverityWarning) || hasRule(issues, "broken-link", SeverityWarning) {
+		t.Errorf("want link-case and no broken-link:\n%s", render(issues))
+	}
+}
+
 func TestResolvePathFallbackByVersion(t *testing.T) {
 	files := func(version string) fstest.MapFS {
 		fs := fstest.MapFS{

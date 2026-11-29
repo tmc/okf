@@ -147,14 +147,20 @@ func parseVersion(v string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
-// matchFold finds a concept whose ConceptID equals id ignoring case. Paths are
-// case-sensitive (§6), so a fold match is not a resolution; [Lint] uses it to
-// explain a broken link. The lexically first match is returned.
+// matchFold finds a Markdown file in the bundle, a concept or a skipped file,
+// whose ConceptID equals id ignoring case. Paths are case-sensitive (§6), so a
+// fold match is not a resolution; [Lint] uses it to explain a broken link. The
+// lexically first match is returned.
 func (b *Bundle) matchFold(id ConceptID) (ConceptID, bool) {
 	target := strings.ToLower(string(id))
 	var candidates []ConceptID
 	for cid := range b.Concepts {
 		if strings.ToLower(string(cid)) == target {
+			candidates = append(candidates, cid)
+		}
+	}
+	for rel := range b.Skipped {
+		if cid := conceptID(rel); strings.ToLower(string(cid)) == target {
 			candidates = append(candidates, cid)
 		}
 	}
