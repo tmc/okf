@@ -18,8 +18,11 @@ Behavior changes:
   existing root frontmatter instead of replacing it.
 - Resolve is case-sensitive, percent-decodes targets, reports false for
   targets outside the bundle root, and reports false for targets that are not
-  .md concept files (§6, §6.1). A link that differs from a concept only in case
-  is a broken link with a link-case warning.
+  .md concept files (§6, §6.1). A link that differs only in case from a
+  concept, or from a .md file that is not a concept, is a broken link with a
+  link-case warning.
+- A log.md date heading must be a calendar date: "## 2026-13-99" is a
+  log-date error (§9).
 - Links under a "Citations" heading are graph edges in a v0.3 bundle; they are
   excluded only in bundles that declare 0.2 or earlier, or no version.
 - Writing a concept no longer re-serializes keys that were not edited, so an
