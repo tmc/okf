@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -329,20 +330,14 @@ func looksLikeDate(s string) bool {
 // separator.
 var dateLikeHeading = regexp.MustCompile(`^[0-9]{2,4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}$`)
 
-// isISODate reports whether s is a YYYY-MM-DD date.
+// isISODate reports whether s is a YYYY-MM-DD date that exists in the
+// calendar, so that 2026-13-99 is rejected.
 func isISODate(s string) bool {
-	if len(s) != 10 || s[4] != '-' || s[7] != '-' {
+	if len(s) != 10 {
 		return false
 	}
-	for i, ch := range s {
-		if i == 4 || i == 7 {
-			continue
-		}
-		if ch < '0' || ch > '9' {
-			return false
-		}
-	}
-	return true
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }
 
 // sortedKeys returns the keys of m in lexical order.
