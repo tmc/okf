@@ -28,11 +28,17 @@ c := b.Concepts["metrics/revenue"]
 fmt.Println(c.Type(), c.Trust(), c.Stale(time.Now()))
 
 // Follow superseded_by to the current concept.
-id, ok := b.Current("metrics/gross-margin-legacy")
+if id, ok := b.Current("metrics/gross-margin-legacy"); ok {
+	fmt.Println("current:", id)
+}
 
 // Record a review; earlier sign-offs stay as history.
-c.AddVerification("human:ahormati", time.Now())
-b.WriteConcept("metrics/revenue")
+if err := c.AddVerification("human:ahormati", time.Now()); err != nil {
+	log.Fatal(err)
+}
+if err := b.WriteConcept("metrics/revenue"); err != nil {
+	log.Fatal(err)
+}
 ```
 
 ## Command
@@ -40,6 +46,7 @@ b.WriteConcept("metrics/revenue")
 ```
 go install github.com/tmc/okf/cmd/okf@latest
 
+okf -version               # print the OKF specification version and exit
 okf lint [-strict] [dir]   # exit 1 if not conformant; -strict also fails on warnings
 okf index [dir]            # print the generated root index.md
 okf view [dir]             # list concepts by ID, type, and title

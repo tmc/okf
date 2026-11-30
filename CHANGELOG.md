@@ -1,5 +1,20 @@
 # Changes
 
+## Unreleased
+
+Hardening, CLI, and CI improvements:
+
+- `cmd/okf`: add `-version`, scope `-strict` to `lint` only, reject unexpected
+  extra positional arguments with exit code 2, and extract `run` for fast
+  in-process CLI testing.
+- CI & toolchain: add cross-platform GitHub Actions workflow (`gofmt`,
+  `go vet`, `go test -race`, fuzzing, `govulncheck`), lower `go.mod` to
+  `go 1.24`, and add `testdata/sync.sh` for refreshing pinned upstream testdata.
+- Docs & examples: check all returned errors in `README.md` and
+  `example_test.go`, and add runnable examples for `Bundle.Resolve`,
+  `Bundle.Links`, `ParseIndex`, `FormatIndex`, `ParseLog`, `RecordLogEntry`,
+  and `Concept.DeleteField`.
+
 ## OKF v0.3
 
 The package now implements OKF v0.3 (SPEC.md at

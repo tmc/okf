@@ -77,7 +77,7 @@ func ExampleLint() {
 }
 
 func ExampleConcept_SetField() {
-	c, _ := okf.ParseConcept("tables/orders", strings.NewReader(`---
+	c, err := okf.ParseConcept("tables/orders", strings.NewReader(`---
 type: BigQuery Table
 title: Orders
 custom: kept
@@ -85,8 +85,13 @@ custom: kept
 
 Body.
 `))
+	if err != nil {
+		panic(err)
+	}
 	// Editing one field preserves every other key, its order, and comments.
-	c.SetField("title", "Customer Orders")
+	if err := c.SetField("title", "Customer Orders"); err != nil {
+		panic(err)
+	}
 	fmt.Println(c.Title())
 	fmt.Println(c.Frontmatter()["custom"])
 	// Output:
@@ -94,15 +99,36 @@ Body.
 	// kept
 }
 
+func ExampleConcept_DeleteField() {
+	c, err := okf.ParseConcept("tables/orders", strings.NewReader(`---
+type: BigQuery Table
+title: Orders
+description: Legacy description
+---
+`))
+	if err != nil {
+		panic(err)
+	}
+	removed := c.DeleteField("description")
+	fmt.Println(removed, c.Description() == "", c.Title())
+	// Output:
+	// true true Orders
+}
+
 // A Concept implements io.WriterTo, so it can be streamed to any writer.
 func ExampleConcept_WriteTo() {
-	c, _ := okf.ParseConcept("tables/orders", strings.NewReader(`---
+	c, err := okf.ParseConcept("tables/orders", strings.NewReader(`---
 type: BigQuery Table
 title: Orders
 ---
 Body.
 `))
-	c.WriteTo(os.Stdout)
+	if err != nil {
+		panic(err)
+	}
+	if _, err := c.WriteTo(os.Stdout); err != nil {
+		panic(err)
+	}
 	// Output:
 	// ---
 	// type: BigQuery Table
@@ -126,10 +152,14 @@ verified: { by: "human:ahormati", at: "2026-06-25T09:00:00Z" }
 	}
 	fmt.Println(c.Trust())
 
-	c.SetGenerated("reference_agent/gemini-3", time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
+	if err := c.SetGenerated("reference_agent/gemini-3", time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		panic(err)
+	}
 	fmt.Println(c.Trust())
 
-	c.AddVerification("process:finance-nightly", time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC))
+	if err := c.AddVerification("process:finance-nightly", time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)); err != nil {
+		panic(err)
+	}
 	fmt.Println(c.Trust())
 	// Output:
 	// human-reviewed
@@ -149,4 +179,115 @@ func ExampleBundle_Current() {
 	// Output:
 	// deprecated
 	// metrics/gross-margin true
+}
+
+func ExampleBundle_Resolve() {
+	b, err := okf.OpenFS(fstest.MapFS{
+		"index.md":           {Data: []byte("---\nokf_version: \"0.3\"\n---\n")},
+		"metrics/revenue.md": {Data: []byte("---\ntype: Metric\n---\n")},
+		"tables/orders.md":   {Data: []byte("---\ntype: Table\n---\n")},
+	})
+	if err != nil {
+		panic(err)
+	}
+	id, ok := b.Resolve("metrics/revenue", "../tables/orders.md#schema")
+	fmt.Println(id, ok)
+	_, ext := b.Resolve("metrics/revenue", "https://example.com")
+	fmt.Println(ext)
+	// Output:
+	// tables/orders true
+	// false
+}
+
+func ExampleBundle_Links() {
+	b, err := okf.OpenFS(fstest.MapFS{
+		"index.md": {Data: []byte("---\nokf_version: \"0.3\"\n---\n")},
+		"metrics/revenue.md": {Data: []byte(`---
+type: Metric
+---
+Computed from [orders](../tables/orders.md) and [docs](https://example.com).
+`)},
+		"tables/orders.md": {Data: []byte("---\ntype: Table\n---\n")},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(b.Links("metrics/revenue"))
+	// Output:
+	// [tables/orders]
+}
+
+func ExampleParseIndex() {
+	sections := okf.ParseIndex(`# Concepts
+
+* [Orders](orders.md) - Customer orders table
+`)
+	for _, s := range sections {
+		fmt.Println(s.Heading)
+		for _, e := range s.Entries {
+			fmt.Printf("  %s -> %s (%s)\n", e.Title, e.Target, e.Description)
+		}
+	}
+	// Output:
+	// Concepts
+	//   Orders -> orders.md (Customer orders table)
+}
+
+func ExampleFormatIndex() {
+	b, err := okf.OpenFS(fstest.MapFS{
+		"index.md":         {Data: []byte("---\nokf_version: \"0.3\"\n---\n")},
+		"tables/orders.md": {Data: []byte("---\ntype: Table\ntitle: Orders\ndescription: Customer orders\n---\n")},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(okf.FormatIndex(b, "tables"))
+	// Output:
+	// # Concepts
+	//
+	// * [Orders](orders.md) - Customer orders
+}
+
+func ExampleParseLog() {
+	entries := okf.ParseLog(`# Changelog
+
+## 2026-07-02
+* **Update**: Verified metrics/revenue.
+
+## 2026-07-01
+* **Init**: Created bundle.
+`)
+	for _, e := range entries {
+		fmt.Printf("%s: %s\n", e.Date, e.Text)
+	}
+	// Output:
+	// 2026-07-02: **Update**: Verified metrics/revenue.
+	// 2026-07-01: **Init**: Created bundle.
+}
+
+func ExampleRecordLogEntry() {
+	dir, err := os.MkdirTemp("", "okf-log-*")
+	if err != nil {
+		panic(err)
+	}
+	defer os.RemoveAll(dir)
+
+	logPath := filepath.Join(dir, "log.md")
+	if err := okf.RecordLogEntry(logPath, "2026-07-01", "**Init**: Created bundle."); err != nil {
+		panic(err)
+	}
+	if err := okf.RecordLogEntry(logPath, "2026-07-02", "**Update**: Verified metrics/revenue."); err != nil {
+		panic(err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(string(data))
+	// Output:
+	// ## 2026-07-02
+	// * **Update**: Verified metrics/revenue.
+	//
+	// ## 2026-07-01
+	// * **Init**: Created bundle.
 }

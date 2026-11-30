@@ -9,10 +9,11 @@
 // The core notions are:
 //
 //   - A [Bundle] is a directory tree of concepts (§2, §3), opened from disk
-//     with [Open] or from any fs.FS with [OpenFS]. Files are classified by the
-//     §3.2 rules: a .md file without a type is not a concept.
+//     with [Open] or from any [io/fs.FS] with [OpenFS]. Files are classified
+//     by the §3.2 rules: a .md file without a type is not a concept.
 //   - A [Concept] is one Markdown document, identified by a [ConceptID], its
-//     bundle-relative path without ".md" (§2).
+//     bundle-relative path without ".md" (§2), and parsed standalone with
+//     [ParseConcept].
 //   - [Lint] checks a bundle. Only §11.1 violations are errors; the cases a
 //     consumer must accept (§11.2) are warnings.
 //   - [Bundle.Resolve] and [Bundle.ResolvePath] apply the §6 link and path
