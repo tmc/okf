@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"errors"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -68,7 +69,7 @@ const (
 
 // node returns the frontmatter mapping, or nil.
 func (c *Concept) node() *yaml.Node {
-	if c.fm == nil {
+	if c == nil || c.fm == nil {
 		return nil
 	}
 	return c.fm.node
@@ -106,6 +107,9 @@ func (c *Concept) Tags() []string {
 // ConceptID when no title is set (§4.1: consumers MAY make a title from the
 // filename).
 func (c *Concept) DisplayTitle() string {
+	if c == nil {
+		return ""
+	}
 	if t := c.Title(); t != "" {
 		return t
 	}
@@ -138,6 +142,9 @@ func (c *Concept) scalar(key string) string {
 // concept has no frontmatter yet, a mapping is created. The value may be any Go
 // value (string, []string, map, …) or a *yaml.Node.
 func (c *Concept) SetField(key string, value any) error {
+	if c == nil {
+		return errors.New("okf: set field on nil concept")
+	}
 	if c.fm == nil {
 		c.fm = new(frontmatter)
 	}
@@ -151,6 +158,9 @@ func (c *Concept) SetField(key string, value any) error {
 // DeleteField removes a top-level frontmatter field, preserving the order and
 // comments of the remaining keys. It reports whether the key was present.
 func (c *Concept) DeleteField(key string) bool {
+	if c == nil {
+		return false
+	}
 	if !deleteField(c.node(), key) {
 		return false
 	}

@@ -2,6 +2,7 @@ package okf
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -79,7 +80,7 @@ type ReservedFile struct {
 
 // node returns the frontmatter mapping, or nil.
 func (rf *ReservedFile) node() *yaml.Node {
-	if rf.fm == nil {
+	if rf == nil || rf.fm == nil {
 		return nil
 	}
 	return rf.fm.node
@@ -107,7 +108,12 @@ func (rf *ReservedFile) Description() string {
 func (rf *ReservedFile) License() string { return scalarValue(getField(rf.node(), fieldLicense)) }
 
 // Index returns the bundle-root index.md, or nil when the bundle has none.
-func (b *Bundle) Index() *ReservedFile { return b.Reserved["index.md"] }
+func (b *Bundle) Index() *ReservedFile {
+	if b == nil {
+		return nil
+	}
+	return b.Reserved["index.md"]
+}
 
 // Open reads the bundle rooted at dir.
 //
@@ -117,33 +123,25 @@ func (b *Bundle) Index() *ReservedFile { return b.Reserved["index.md"] }
 // (§3.2 rule 5), and a symbolic link to a directory is not descended into. An
 // I/O error walking the tree is returned.
 func Open(dir string) (*Bundle, error) {
-	b := newBundle(dir)
 	realRoot, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, err
 	}
+	b := newBundle(dir)
 	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p != dir && excluded(d.Name()) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
+		if skip, skipErr := shouldSkipEntry(p == dir, d, func() bool { return !insideRoot(realRoot, p) }); skip {
+			return skipErr
 		}
-		if d.IsDir() {
-			return nil
-		}
-		if d.Type()&fs.ModeSymlink != 0 && !insideRoot(realRoot, p) {
-			return nil
-		}
-		data, err := os.ReadFile(p)
+		rel, err := b.rel(p)
 		if err != nil {
 			return err
 		}
-		b.ingestFile(b.rel(p), d.Name(), p, data)
-		return nil
+		return b.ingestFile(rel, d.Name(), p, func() ([]byte, error) {
+			return os.ReadFile(p)
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -173,32 +171,44 @@ func insideRoot(realRoot, p string) bool {
 // link leads, OpenFS skips symbolic links (§3.2 rule 5). To open a subtree of
 // an fs.FS as a bundle, wrap it with [io/fs.Sub] first.
 func OpenFS(fsys fs.FS) (*Bundle, error) {
+	if fsys == nil {
+		return nil, errors.New("okf: nil filesystem")
+	}
 	b := newBundle("")
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p != "." && excluded(d.Name()) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+		if skip, skipErr := shouldSkipEntry(p == ".", d, func() bool { return true }); skip {
+			return skipErr
 		}
-		if d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
-			return nil
-		}
-		data, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return err
-		}
-		b.ingestFile(p, d.Name(), p, data)
-		return nil
+		return b.ingestFile(p, d.Name(), p, func() ([]byte, error) {
+			return fs.ReadFile(fsys, p)
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	slices.Sort(b.Assets)
 	return b, nil
+}
+
+// shouldSkipEntry reports whether a WalkDir entry should be skipped (excluded
+// dot-prefixed entries, directories, and disallowed symbolic links).
+func shouldSkipEntry(isRoot bool, d fs.DirEntry, skipSymlink func() bool) (bool, error) {
+	if !isRoot && excluded(d.Name()) {
+		if d.IsDir() {
+			return true, fs.SkipDir
+		}
+		return true, nil
+	}
+	if d.IsDir() {
+		return true, nil
+	}
+	if d.Type()&fs.ModeSymlink != 0 && skipSymlink() {
+		return true, nil
+	}
+	return false, nil
 }
 
 // excluded reports whether a file or directory name is outside the bundle:
@@ -220,31 +230,41 @@ func newBundle(root string) *Bundle {
 }
 
 // ingestFile classifies one file by its bundle-relative path rel and base name
-// (§3.2). sourcePath is recorded on a concept for diagnostics only.
-func (b *Bundle) ingestFile(rel, name, sourcePath string, data []byte) {
+// (§3.2). Non-Markdown assets are recorded without calling readFile.
+// sourcePath is recorded on a concept for diagnostics only.
+func (b *Bundle) ingestFile(rel, name, sourcePath string, readFile func() ([]byte, error)) error {
 	b.files[rel] = true
-	switch {
-	case !strings.HasSuffix(name, ".md"):
+	if !strings.HasSuffix(name, ".md") {
 		b.Assets = append(b.Assets, rel)
-	case reservedFiles[name]:
+		return nil
+	}
+	data, err := readFile()
+	if err != nil {
+		return err
+	}
+	if reservedFiles[name] {
 		rf := parseReservedFile(data, rel, name, path.Dir(rel) == ".")
 		b.Reserved[rel] = rf
 		if rf.Root && name == "index.md" {
 			b.Version = rf.OKFVersion()
 		}
-	default:
-		id := conceptID(rel)
-		c := readConcept(id, string(data), sourcePath)
-		if strings.TrimSpace(c.Type()) == "" {
-			b.Skipped[rel] = c
-			return
-		}
-		b.Concepts[id] = c
+		return nil
 	}
+	id := conceptID(rel)
+	c := readConcept(id, string(data), sourcePath)
+	if strings.TrimSpace(c.Type()) == "" {
+		b.Skipped[rel] = c
+		return nil
+	}
+	b.Concepts[id] = c
+	return nil
 }
 
 // IDs returns the bundle's ConceptIDs in lexical order.
 func (b *Bundle) IDs() []ConceptID {
+	if b == nil {
+		return nil
+	}
 	ids := make([]ConceptID, 0, len(b.Concepts))
 	for id := range b.Concepts {
 		ids = append(ids, id)
@@ -254,12 +274,47 @@ func (b *Bundle) IDs() []ConceptID {
 }
 
 // rel returns p relative to the bundle root, forward-slash separated.
-func (b *Bundle) rel(p string) string {
+func (b *Bundle) rel(p string) (string, error) {
 	r, err := filepath.Rel(b.Root, p)
 	if err != nil {
-		r = filepath.Base(p)
+		return "", fmt.Errorf("okf: relative path for %q: %w", p, err)
 	}
-	return filepath.ToSlash(r)
+	return filepath.ToSlash(r), nil
+}
+
+// cleanBundleRel validates and cleans a non-empty bundle-relative path,
+// rejecting "..", leading "/", backslashes, and OS-absolute paths.
+func cleanBundleRel(p string) (string, error) {
+	if p == "" {
+		return "", errors.New("okf: empty bundle path")
+	}
+	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return "", fmt.Errorf("okf: path %q escapes bundle root", p)
+	}
+	if strings.ContainsRune(p, '\\') {
+		return "", fmt.Errorf("okf: path %q contains backslash", p)
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("okf: path %q escapes bundle root", p)
+		}
+	}
+	clean := path.Clean(p)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("okf: path %q escapes bundle root", p)
+	}
+	return clean, nil
+}
+
+// cleanDir validates and cleans a bundle-relative directory path. "", "/", ".",
+// and "./" normalize to "" (the bundle root); paths that escape the bundle root
+// return an error.
+func cleanDir(dir string) (string, error) {
+	switch dir {
+	case "", "/", ".", "./":
+		return "", nil
+	}
+	return cleanBundleRel(strings.TrimSuffix(dir, "/"))
 }
 
 // path returns the OS filesystem path of a concept's file within the bundle.
@@ -272,14 +327,21 @@ func (b *Bundle) path(id ConceptID) string {
 // *[os.PathError] whose Path is the ConceptID) if the bundle was opened with
 // [OpenFS].
 func (b *Bundle) WriteConcept(id ConceptID) error {
+	if b == nil {
+		return errors.New("okf: nil bundle")
+	}
 	if b.Root == "" {
 		return &os.PathError{Op: "okf write", Path: string(id), Err: ErrReadOnly}
 	}
+	clean, err := cleanBundleRel(string(id))
+	if err != nil {
+		return &os.PathError{Op: "okf write", Path: string(id), Err: err}
+	}
 	c := b.Concepts[id]
 	if c == nil {
-		return &os.PathError{Op: "okf write", Path: b.path(id), Err: os.ErrNotExist}
+		return &os.PathError{Op: "okf write", Path: filepath.Join(b.Root, filepath.FromSlash(clean)+".md"), Err: os.ErrNotExist}
 	}
-	return WriteConcept(b.path(id), c)
+	return WriteConcept(filepath.Join(b.Root, filepath.FromSlash(clean)+".md"), c)
 }
 
 // parseReservedFile builds an index.md or log.md from file bytes.

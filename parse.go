@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,9 @@ import (
 // document with no frontmatter, or with no type, parses with an empty type;
 // such a file is not a concept (§3.2), which [Bundle] and [Lint] account for.
 func ParseConcept(id ConceptID, r io.Reader) (*Concept, error) {
+	if r == nil {
+		return nil, errors.New("okf: nil reader")
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("okf: read concept: %w", err)
@@ -61,6 +65,9 @@ func readConcept(id ConceptID, content, sourcePath string) *Concept {
 // (§4, §4.1). The parent directory is created as needed and the write is atomic
 // (temp file and rename).
 func WriteConcept(name string, c *Concept) error {
+	if c == nil {
+		return errors.New("okf: nil concept")
+	}
 	out, err := c.render()
 	if err != nil {
 		return err
@@ -72,6 +79,9 @@ func WriteConcept(name string, c *Concept) error {
 // its body, to w. It implements [io.WriterTo]. Use [WriteConcept] for an atomic
 // write to a named file.
 func (c *Concept) WriteTo(w io.Writer) (int64, error) {
+	if c == nil {
+		return 0, errors.New("okf: nil concept")
+	}
 	out, err := c.render()
 	if err != nil {
 		return 0, err
@@ -82,12 +92,18 @@ func (c *Concept) WriteTo(w io.Writer) (int64, error) {
 
 // render reassembles a concept's file content.
 func (c *Concept) render() (string, error) {
+	if c == nil {
+		return "", errors.New("okf: nil concept")
+	}
 	if c.fm == nil {
 		return c.Body, nil
 	}
 	fm, err := c.fm.render()
 	if err != nil {
 		return "", err
+	}
+	if fm != "" && !strings.HasSuffix(fm, "\n") {
+		fm += "\n"
 	}
 	return "---\n" + fm + "---\n" + c.Body, nil
 }

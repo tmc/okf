@@ -26,8 +26,10 @@ func SplitFrontmatter(content string) (frontmatter, body string, ok bool) {
 }
 
 // splitFrontmatter is the core of [SplitFrontmatter]. It returns the lines
-// between the fences, without newlines.
+// between the fences, without newlines. An optional leading UTF-8 BOM is
+// stripped before checking for the opening fence.
 func splitFrontmatter(content string) (lines []string, body string, ok bool) {
+	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
 	content = normalizeNewlines(content)
 	all := strings.Split(content, "\n")
 	if !isFence(all[0]) {
@@ -101,10 +103,11 @@ func (fm *frontmatter) mapping() bool {
 
 // segments cuts text into the lines that belong to each top-level key of node.
 // A key's segment runs from its line to the line before the next key; lines
-// before the first key belong to the first key. It returns nil when the node's
-// line numbers do not fit the text, and rendering then uses the node.
+// before the first key belong to the first key. It returns nil when the mapping
+// uses flow style, has duplicate top-level keys, or has line numbers that do
+// not partition the text, and rendering then uses the node.
 func segments(text string, node *yaml.Node) map[string]string {
-	if len(node.Content) == 0 {
+	if len(node.Content) == 0 || node.Style&yaml.FlowStyle != 0 {
 		return nil
 	}
 	lines := strings.SplitAfter(text, "\n")
@@ -129,10 +132,14 @@ func segments(text string, node *yaml.Node) map[string]string {
 	starts[n] = len(lines)
 	segs := make(map[string]string, n)
 	for k := range n {
-		if starts[k] > starts[k+1] {
+		if starts[k] >= starts[k+1] {
 			return nil
 		}
-		segs[node.Content[2*k].Value] = strings.Join(lines[starts[k]:starts[k+1]], "")
+		key := node.Content[2*k].Value
+		if _, dup := segs[key]; dup {
+			return nil
+		}
+		segs[key] = strings.Join(lines[starts[k]:starts[k+1]], "")
 	}
 	return segs
 }
@@ -224,15 +231,34 @@ func setField(node *yaml.Node, key string, value any) error {
 	return nil
 }
 
-// carryOverStyle copies the comments and (for a scalar) the quoting style from
-// an old value node to its replacement, so editing a field's value does not drop
-// an inline comment or re-quote a bare scalar.
+// carryOverStyle copies the comments and (when YAML-safe) the quoting style
+// from an old value node to its replacement, so editing a field's value does
+// not drop an inline comment or re-quote a bare scalar without breaking YAML
+// typing (e.g. keeping "true", "0.1", or "2026-01-01" quoted as strings).
 func carryOverStyle(old, repl *yaml.Node) {
 	repl.HeadComment = old.HeadComment
 	repl.LineComment = old.LineComment
 	repl.FootComment = old.FootComment
 	if old.Kind == yaml.ScalarNode && repl.Kind == yaml.ScalarNode {
-		repl.Style = old.Style
+		if repl.Tag != "!!str" {
+			return
+		}
+		switch old.Style {
+		case 0:
+			// Keep repl.Style so values that yaml.Marshal quoted for safety
+			// (e.g. "true", "false", "null", "0.1", "2026-01-01") stay quoted.
+		case yaml.LiteralStyle, yaml.FoldedStyle:
+			if strings.Contains(repl.Value, "\n") {
+				repl.Style = old.Style
+			}
+		case yaml.SingleQuotedStyle:
+			if !strings.ContainsAny(repl.Value, "\n\r\t") {
+				repl.Style = old.Style
+			}
+		case yaml.DoubleQuotedStyle:
+			repl.Style = old.Style
+		}
+		return
 	}
 	if old.Kind == repl.Kind && old.Kind != yaml.ScalarNode {
 		repl.Style = old.Style
@@ -295,9 +321,29 @@ func valueNode(value any) (*yaml.Node, error) {
 	return doc.Content[0], nil
 }
 
+// maxAliasDepth bounds YAML alias dereferencing so adversarial alias cycles
+// cannot overflow the stack.
+const maxAliasDepth = 16
+
+// resolveAlias follows YAML alias nodes up to maxAliasDepth hops, returning
+// nil if a cycle or overly deep chain is encountered.
+func resolveAlias(n *yaml.Node) *yaml.Node {
+	for range maxAliasDepth {
+		if n == nil || n.Kind != yaml.AliasNode {
+			return n
+		}
+		n = n.Alias
+	}
+	if n != nil && n.Kind == yaml.AliasNode {
+		return nil
+	}
+	return n
+}
+
 // isAbsent reports whether a value node counts as absent (§11.2 rule 1): a
 // missing key, a null, an empty string, or an empty list.
 func isAbsent(n *yaml.Node) bool {
+	n = resolveAlias(n)
 	if n == nil {
 		return true
 	}
@@ -306,8 +352,6 @@ func isAbsent(n *yaml.Node) bool {
 		return n.Tag == "!!null" || n.Value == ""
 	case yaml.SequenceNode:
 		return len(n.Content) == 0
-	case yaml.AliasNode:
-		return isAbsent(n.Alias)
 	}
 	return false
 }
@@ -315,9 +359,7 @@ func isAbsent(n *yaml.Node) bool {
 // scalarValue returns the text of a scalar node, or "" when it is absent or not
 // a scalar. A null scalar ("null", "~") is "" (§11.2 rule 1).
 func scalarValue(n *yaml.Node) string {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = resolveAlias(n)
 	if n == nil || n.Kind != yaml.ScalarNode || n.Tag == "!!null" {
 		return ""
 	}
@@ -327,9 +369,7 @@ func scalarValue(n *yaml.Node) string {
 // listItems returns the items of a list field. A single item that is not a
 // list is a list of one (§11.2 rule 2); an absent value is an empty list.
 func listItems(n *yaml.Node) []*yaml.Node {
-	if n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
+	n = resolveAlias(n)
 	if isAbsent(n) {
 		return nil
 	}
