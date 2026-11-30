@@ -32,10 +32,6 @@ type Issue struct {
 	Severity Severity // SeverityError fails conformance; SeverityWarning does not
 }
 
-// Versions lists the OKF versions this package reads. A bundle that declares
-// another version is read best-effort with the current rules (§12).
-var Versions = []string{"0.1", "0.2", "0.3"}
-
 // Lint checks a bundle against OKF v0.3 and returns every issue found, sorted
 // by file, rule, and detail.
 //
@@ -52,6 +48,7 @@ var Versions = []string{"0.1", "0.2", "0.3"}
 //
 //   - frontmatter-missing, type-required: a .md file that is not a concept
 //     because it has no frontmatter or no type (§3.2 rule 2).
+//   - duplicate-key: a concept's frontmatter repeats a top-level YAML key (§4).
 //   - title-missing: a concept has no title.
 //   - broken-link, link-case: a link to a concept that is not in the bundle,
 //     possibly because of a case difference (§6, §6.1).
@@ -68,6 +65,9 @@ var Versions = []string{"0.1", "0.2", "0.3"}
 //   - okf-version, okf-version-missing, okf-version-unquoted: the root
 //     okf_version is unknown, absent, or not a quoted string (§8.1, §12).
 func Lint(b *Bundle) []Issue {
+	if b == nil {
+		return nil
+	}
 	var issues []Issue
 	for _, id := range b.IDs() {
 		issues = append(issues, b.conceptIssues(id, b.Concepts[id])...)
@@ -115,6 +115,18 @@ func (b *Bundle) conceptIssues(id ConceptID, c *Concept) []Issue {
 	}
 	n := c.node()
 
+	if isMapping(n) {
+		seenKey := make(map[string]bool, len(n.Content)/2)
+		reported := make(map[string]bool)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i].Value
+			if seenKey[k] && !reported[k] {
+				reported[k] = true
+				warn("duplicate-key", "frontmatter has duplicate key %q (§4)", k)
+			}
+			seenKey[k] = true
+		}
+	}
 	if strings.TrimSpace(c.Title()) == "" {
 		warn("title-missing", "concept has no 'title'")
 	}
@@ -236,14 +248,18 @@ func (b *Bundle) linkIssues(id ConceptID, c *Concept) []Issue {
 	var issues []Issue
 	file := string(id) + ".md"
 	seen := make(map[ConceptID]bool)
-	for _, target := range bodyLinkTargets(c.Body, legacyVersion(b.Version)) {
+	for _, target := range bodyLinkTargets(c.Body, profileFor(b.Version).excludeCitations) {
 		resolved, ok := b.Resolve(id, target)
 		if !ok || seen[resolved] || b.Concepts[resolved] != nil || b.exists(string(resolved)+".md") {
 			continue
 		}
 		seen[resolved] = true
 		if match, found := b.matchFold(resolved); found {
-			issues = append(issues, Issue{file, "link-case", "link '" + string(resolved) + "' differs only in case from concept '" + string(match) + "'; paths are case-sensitive (§6)", SeverityWarning})
+			detail := "link '" + string(resolved) + "' differs only in case from concept '" + string(match) + "'; paths are case-sensitive (§6)"
+			if b.Concepts[match] == nil {
+				detail = "link '" + string(resolved) + "' differs only in case from Markdown file '" + string(match) + ".md'; paths are case-sensitive (§6)"
+			}
+			issues = append(issues, Issue{file, "link-case", detail, SeverityWarning})
 			continue
 		}
 		issues = append(issues, Issue{file, "broken-link", "link to '" + string(resolved) + "' has no target concept (accepted, §6.1)", SeverityWarning})
@@ -281,7 +297,7 @@ func lintIndex(rf *ReservedFile) []Issue {
 // (§8.1, §12).
 func versionIssues(b *Bundle) []Issue {
 	rf := b.Index()
-	if rf == nil || rf.node() == nil || getField(rf.node(), fieldOKFVersion) == nil {
+	if rf == nil || rf.node() == nil || isAbsent(getField(rf.node(), fieldOKFVersion)) {
 		return []Issue{{"index.md", "okf-version-missing", "bundle-root index.md does not declare okf_version (§8.1)", SeverityWarning}}
 	}
 	v := getField(rf.node(), fieldOKFVersion)
@@ -289,7 +305,7 @@ func versionIssues(b *Bundle) []Issue {
 	if v.Kind == yaml.ScalarNode && v.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) == 0 {
 		issues = append(issues, Issue{"index.md", "okf-version-unquoted", "okf_version should be a quoted string, e.g. okf_version: \"0.3\" (§4, §8.1)", SeverityWarning})
 	}
-	if !slices.Contains(Versions, b.Version) {
+	if !profileFor(b.Version).known {
 		issues = append(issues, Issue{"index.md", "okf-version", fmt.Sprintf("okf_version %q is not one of %s; read best-effort with v%s rules (§12)", b.Version, strings.Join(Versions, ", "), Version), SeverityWarning})
 	}
 	return issues

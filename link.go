@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -16,19 +15,23 @@ import (
 //   - a value with a URI scheme ("https:", "mailto:") or a network-path
 //     reference ("//host") is an absolute URL (§6 rule 1);
 //   - a value that resolves outside the bundle root is external (§6);
-//   - a target that is not a .md file, or is a reserved index.md or log.md, is
-//     a valid link that does not refer to a concept (§6.1).
+//   - a target that is not a .md file, is a reserved index.md or log.md, or
+//     names a non-concept .md file in Skipped is a valid link that does not
+//     refer to a concept (§6.1).
 //
 // A value that starts with "/" resolves from the bundle root (§6 rule 2); any
 // other value resolves from the directory of from (§6 rule 3). The #fragment and
 // ?query are dropped and the path is percent-decoded (§6 "Identifiers"). Paths
 // are case-sensitive.
 //
-// A target that resolves to a .md path with no concept in the bundle is still
+// A target that resolves to a .md path with no file in the bundle is still
 // returned with ok true: a broken link is not malformed (§6.1).
 func (b *Bundle) Resolve(from ConceptID, target string) (ConceptID, bool) {
 	rel, ok := resolveRel(from.dir(), target)
 	if !ok {
+		return "", false
+	}
+	if b != nil && b.Skipped[rel] != nil {
 		return "", false
 	}
 	return conceptRel(rel)
@@ -50,7 +53,7 @@ func (b *Bundle) ResolvePath(from ConceptID, value string) (string, bool) {
 // directory of the containing file.
 func (b *Bundle) resolvePath(dir, value string) (string, bool) {
 	rel, ok := resolveRel(dir, value)
-	if !ok || b.exists(rel) || dir == "" || strings.HasPrefix(strings.TrimSpace(value), "/") || !legacyVersion(b.Version) {
+	if !ok || b.exists(rel) || dir == "" || strings.HasPrefix(strings.TrimSpace(value), "/") || !profileFor(b.Version).rootPathFallback {
 		return rel, ok
 	}
 	if root, ok := resolveRel("", value); ok && b.exists(root) {
@@ -121,32 +124,6 @@ func isExternal(target string) bool {
 	return ok && !strings.Contains(scheme, "/") && isScheme(scheme)
 }
 
-// legacyVersion reports whether a declared okf_version is 0.2 or earlier, or
-// absent, the bundles to which the §12.1 fallbacks apply. A version that does
-// not parse as <major>.<minor> is unknown and gets no fallbacks; a consumer
-// reads it best-effort with the current rules (§12).
-func legacyVersion(v string) bool {
-	if v == "" {
-		return true
-	}
-	major, minor, ok := parseVersion(v)
-	return ok && major == 0 && minor <= 2
-}
-
-// parseVersion parses an OKF version of the form <major>.<minor> (§12).
-func parseVersion(v string) (major, minor int, ok bool) {
-	a, b, found := strings.Cut(strings.TrimSpace(v), ".")
-	if !found {
-		return 0, 0, false
-	}
-	major, err1 := strconv.Atoi(a)
-	minor, err2 := strconv.Atoi(b)
-	if err1 != nil || err2 != nil || major < 0 || minor < 0 {
-		return 0, 0, false
-	}
-	return major, minor, true
-}
-
 // matchFold finds a Markdown file in the bundle, a concept or a skipped file,
 // whose ConceptID equals id ignoring case. Paths are case-sensitive (§6), so a
 // fold match is not a resolution; [Lint] uses it to explain a broken link. The
@@ -187,7 +164,7 @@ func (b *Bundle) Links(id ConceptID) []ConceptID {
 	}
 	var out []ConceptID
 	seen := make(map[ConceptID]bool)
-	for _, target := range bodyLinkTargets(c.Body, legacyVersion(b.Version)) {
+	for _, target := range bodyLinkTargets(c.Body, profileFor(b.Version).excludeCitations) {
 		resolved, ok := b.Resolve(id, target)
 		if !ok || seen[resolved] {
 			continue
@@ -198,18 +175,22 @@ func (b *Bundle) Links(id ConceptID) []ConceptID {
 	return out
 }
 
-// Edges returns the bundle-graph edges out of concept id (§6.4): its links, as
-// [Bundle.Links] returns them, followed by its path fields (§6.2) that resolve
-// to a concept in the bundle. The result is deduplicated.
+// Edges returns the bundle-graph edges out of concept id (§6.4): its links
+// (§6.1) that resolve to a concept in the bundle, followed by its path fields
+// (§6.2) that resolve to a concept in the bundle. The result is deduplicated.
 func (b *Bundle) Edges(id ConceptID) []ConceptID {
 	c := b.Concepts[id]
 	if c == nil {
 		return nil
 	}
-	out := b.Links(id)
+	var out []ConceptID
 	seen := make(map[ConceptID]bool)
-	for _, e := range out {
+	for _, e := range b.Links(id) {
+		if b.Concepts[e] == nil || seen[e] {
+			continue
+		}
 		seen[e] = true
+		out = append(out, e)
 	}
 	for _, v := range pathFields(c.node()) {
 		rel, ok := b.resolvePath(id.dir(), v)
