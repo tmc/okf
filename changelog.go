@@ -1,9 +1,12 @@
 package okf
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"time"
 )
 
 // A LogEntry is one bullet within a log.md date group (§9).
@@ -42,14 +45,26 @@ func bulletText(line string) string {
 }
 
 // RecordLogEntry inserts a dated entry into a log.md, keeping §9's reverse-
-// chronological order: today's date group goes at the top, and if a group for
-// date already exists it is merged into rather than duplicated. The new entry is
-// added as the first bullet of its day. The file is created if absent and is
-// rewritten atomically (temp file + rename) so a crash cannot corrupt it.
+// chronological order: a new date group is placed in reverse-chronological
+// position, and if a group for date already exists it is merged into rather
+// than duplicated. The new entry is added as the first bullet of its day. The
+// file is created if absent and is rewritten atomically (temp file + rename)
+// so a crash cannot corrupt it.
 //
 // date must be ISO 8601 YYYY-MM-DD; text is the entry prose (the conventional
 // leading bold word such as "**Update**" is the caller's to include, §9).
+// Neither date nor text may contain newlines.
 func RecordLogEntry(logPath, date, text string) error {
+	if strings.ContainsAny(date, "\r\n") {
+		return fmt.Errorf("okf: invalid log date %q: contains newline", date)
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return fmt.Errorf("okf: invalid log date %q: %w", date, err)
+	}
+	if strings.ContainsAny(text, "\r\n") {
+		return errors.New("okf: log entry text must not contain newlines")
+	}
+
 	var existing string
 	if data, err := os.ReadFile(logPath); err == nil {
 		existing = normalizeNewlines(string(data))
@@ -61,22 +76,36 @@ func RecordLogEntry(logPath, date, text string) error {
 	return writeFileAtomic(logPath, []byte(updated))
 }
 
-// insertLogEntry returns content with a new entry recorded under date, newest
-// first. A title line ("# …") at the top is preserved.
+// insertLogEntry returns content with a new entry recorded under date in
+// reverse-chronological order. Any leading preamble (title and prose before
+// the first "## " heading) and blank lines inside date groups are preserved.
 func insertLogEntry(content, date, text string) string {
-	title, rest := splitLogTitle(content)
-	groups := parseLogGroups(rest)
+	preamble, groups := parseLogDocument(content)
 	bullet := "* " + text
 
-	// Merge into an existing group for date, else create a new top group.
+	// Merge into an existing group for date.
 	for i := range groups {
 		if groups[i].date == date {
-			groups[i].lines = append([]string{bullet}, groups[i].lines...)
-			return renderLog(title, groups)
+			// Preserve any leading blank lines directly after the heading.
+			pos := 0
+			for pos < len(groups[i].lines) && strings.TrimSpace(groups[i].lines[pos]) == "" {
+				pos++
+			}
+			groups[i].lines = slices.Insert(groups[i].lines, pos, bullet)
+			return renderLog(preamble, groups)
 		}
 	}
-	groups = append([]logGroup{{date: date, lines: []string{bullet}}}, groups...)
-	return renderLog(title, groups)
+
+	// Insert new group in reverse-chronological order (newest first).
+	idx := len(groups)
+	for i, g := range groups {
+		if g.date < date {
+			idx = i
+			break
+		}
+	}
+	groups = slices.Insert(groups, idx, logGroup{date: date, lines: []string{bullet}})
+	return renderLog(preamble, groups)
 }
 
 type logGroup struct {
@@ -84,45 +113,53 @@ type logGroup struct {
 	lines []string
 }
 
-// splitLogTitle separates a leading "# …" title line (if any) from the rest.
-func splitLogTitle(content string) (title, rest string) {
-	content = strings.TrimLeft(content, "\n")
-	before, after, found := strings.Cut(content, "\n")
-	if !found {
-		if level, ok := atxHeadingLevel(content); ok && level == 1 {
-			return strings.TrimRight(content, " \t"), ""
-		}
-		return "", content
-	}
-	if level, ok := atxHeadingLevel(before); ok && level == 1 {
-		return strings.TrimRight(before, " \t"), after
-	}
-	return "", content
-}
-
-// parseLogGroups splits log body text into date-keyed groups in document order.
-func parseLogGroups(body string) []logGroup {
+// parseLogDocument splits a log.md document into its preamble (all lines before
+// the first "## " heading) and its date-keyed groups, preserving internal blank
+// lines within both.
+func parseLogDocument(content string) (string, []logGroup) {
+	var preambleLines []string
 	var groups []logGroup
 	var cur *logGroup
-	for line := range strings.SplitSeq(body, "\n") {
+
+	for line := range strings.SplitSeq(content, "\n") {
 		trimmed := strings.TrimRight(line, " \t")
 		if after, ok := strings.CutPrefix(trimmed, "## "); ok {
 			groups = append(groups, logGroup{date: strings.TrimSpace(after)})
 			cur = &groups[len(groups)-1]
 			continue
 		}
-		if cur != nil && strings.TrimSpace(trimmed) != "" {
+		if cur == nil {
+			preambleLines = append(preambleLines, trimmed)
+		} else {
 			cur.lines = append(cur.lines, trimmed)
 		}
 	}
-	return groups
+
+	// Trim leading and trailing blank lines from preamble.
+	for len(preambleLines) > 0 && preambleLines[0] == "" {
+		preambleLines = preambleLines[1:]
+	}
+	for len(preambleLines) > 0 && preambleLines[len(preambleLines)-1] == "" {
+		preambleLines = preambleLines[:len(preambleLines)-1]
+	}
+
+	// Trim trailing blank lines from each group (renderLog adds group separators).
+	for i := range groups {
+		lines := groups[i].lines
+		for len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		groups[i].lines = lines
+	}
+
+	return strings.Join(preambleLines, "\n"), groups
 }
 
-// renderLog renders a title and date groups back to log.md text (§9).
-func renderLog(title string, groups []logGroup) string {
+// renderLog renders a preamble and date groups back to log.md text (§9).
+func renderLog(preamble string, groups []logGroup) string {
 	var sb strings.Builder
-	if title != "" {
-		sb.WriteString(title)
+	if preamble != "" {
+		sb.WriteString(preamble)
 		sb.WriteString("\n\n")
 	}
 	for i, g := range groups {
