@@ -1,24 +1,30 @@
 # Changes
 
-## Unreleased
+## v0.3.0
+
+The package now implements OKF v0.3 (SPEC.md at
+open-knowledge-format/open-knowledge-format commit 527e81a). Version is "0.3".
 
 Hardening, CLI, and CI improvements:
 
+- Core & parser hardening: fix top-level flow-style/duplicate-key frontmatter
+  edits, preserve safe quoting in `SetField`, strip UTF-8 BOM, enforce bundle
+  path containment in `WriteConcept`/`WriteIndexFile`, defer non-`.md` asset
+  reads in `Open`/`OpenFS`, preserve file modes and `Sync()` in atomic writes,
+  harden Markdown fence/inline-code/index/log parsing, centralize spec-version
+  policy, and add native Go fuzz and benchmark suites.
 - `cmd/okf`: add `-version`, scope `-strict` to `lint` only, reject unexpected
   extra positional arguments with exit code 2, and extract `run` for fast
   in-process CLI testing.
 - CI & toolchain: add cross-platform GitHub Actions workflow (`gofmt`,
   `go vet`, `go test -race`, fuzzing, `govulncheck`), lower `go.mod` to
-  `go 1.24`, and add `testdata/sync.sh` for refreshing pinned upstream testdata.
+  `go 1.24`, migrate YAML dependency from `gopkg.in/yaml.v3` to
+  `go.yaml.in/yaml/v3`, and add `testdata/sync.sh` for refreshing pinned
+  upstream testdata.
 - Docs & examples: check all returned errors in `README.md` and
   `example_test.go`, and add runnable examples for `Bundle.Resolve`,
   `Bundle.Links`, `ParseIndex`, `FormatIndex`, `ParseLog`, `RecordLogEntry`,
   and `Concept.DeleteField`.
-
-## OKF v0.3
-
-The package now implements OKF v0.3 (SPEC.md at
-open-knowledge-format/open-knowledge-format commit 527e81a). Version is "0.3".
 
 Behavior changes:
 
