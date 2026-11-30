@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        go-version: ["1.24.x", "stable"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+
+      - name: Check formatting
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "Files are not gofmt-formatted:"
+            echo "$unformatted"
+            gofmt -d .
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: Fuzz
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for pkg in $(go list ./...); do
+            for fuzz in $(go test -list='^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+              go test -fuzz="^${fuzz}$" -fuzztime=5s "$pkg"
+            done
+          done
+
+      - name: Vulnerability check
+        if: runner.os == 'Linux' && matrix.go-version == 'stable'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
