@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // The tests in this file hold the cases of the OKF tests of github.com/tmc/kg,

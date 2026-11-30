@@ -11,7 +11,7 @@ frontmatter text, and writing it copies every top-level key that was not
 edited, so extension keys at any level, key order, and comments are unchanged
 (§4.1).
 
-The only dependency outside the standard library is `gopkg.in/yaml.v3`.
+The only dependency outside the standard library is `go.yaml.in/yaml/v3`.
 
 ## Library
 
