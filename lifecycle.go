@@ -123,16 +123,17 @@ func (b *Bundle) Attestable(id ConceptID) bool {
 // section headed "Computation", at any ATX level. The section ends at the next
 // heading of the same or a higher level (§10.3).
 func hasComputationBlock(body string) bool {
-	in, level, fence := false, 0, false
+	in, level := false, 0
+	var fence fenceState
 	for line := range strings.SplitSeq(body, "\n") {
-		if isFenceDelimiter(line) {
-			if in {
+		wasActive := fence.active()
+		if fence.update(line) {
+			if in && !wasActive {
 				return true
 			}
-			fence = !fence
 			continue
 		}
-		if fence {
+		if fence.active() {
 			continue
 		}
 		l, ok := atxHeadingLevel(line)

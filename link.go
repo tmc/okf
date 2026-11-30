@@ -99,7 +99,7 @@ func resolveRel(dir, target string) (string, bool) {
 	} else {
 		rel = path.Join(dir, target)
 	}
-	if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+	if rel == "" || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") {
 		return "", false
 	}
 	return rel, true
@@ -108,7 +108,8 @@ func resolveRel(dir, target string) (string, bool) {
 // conceptRel returns the ConceptID of a bundle-relative path, if the path can
 // name a concept: a .md file that is not a reserved file (§3.1, §3.2).
 func conceptRel(rel string) (ConceptID, bool) {
-	if !strings.HasSuffix(rel, ".md") || reservedFiles[path.Base(rel)] {
+	base := path.Base(rel)
+	if !strings.HasSuffix(rel, ".md") || base == ".md" || reservedFiles[base] {
 		return "", false
 	}
 	return conceptID(rel), true
