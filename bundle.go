@@ -317,11 +317,6 @@ func cleanDir(dir string) (string, error) {
 	return cleanBundleRel(strings.TrimSuffix(dir, "/"))
 }
 
-// path returns the OS filesystem path of a concept's file within the bundle.
-func (b *Bundle) path(id ConceptID) string {
-	return filepath.Join(b.Root, filepath.FromSlash(string(id))+".md")
-}
-
 // WriteConcept writes a concept in the bundle back to disk atomically. The
 // concept must be in b.Concepts. It returns [ErrReadOnly] (wrapped in an
 // *[os.PathError] whose Path is the ConceptID) if the bundle was opened with
