@@ -54,6 +54,9 @@ func (c *Concept) Stale(now time.Time) bool {
 // vocabulary, a deprecated concept has no superseded_by, a superseded_by does
 // not resolve to a concept in the bundle, or the chain has a cycle.
 func (b *Bundle) Current(id ConceptID) (ConceptID, bool) {
+	if b == nil {
+		return "", false
+	}
 	seen := make(map[ConceptID]bool)
 	for {
 		c := b.Concepts[id]
@@ -104,6 +107,9 @@ const TypeAttestedComputation = "Attested Computation"
 // which must exist in the bundle, or else the first fenced code block in the
 // section headed "Computation".
 func (b *Bundle) Attestable(id ConceptID) bool {
+	if b == nil {
+		return false
+	}
 	c := b.Concepts[id]
 	if c == nil || c.Type() != TypeAttestedComputation {
 		return false

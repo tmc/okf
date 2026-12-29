@@ -53,7 +53,7 @@ func (b *Bundle) ResolvePath(from ConceptID, value string) (string, bool) {
 // directory of the containing file.
 func (b *Bundle) resolvePath(dir, value string) (string, bool) {
 	rel, ok := resolveRel(dir, value)
-	if !ok || b.exists(rel) || dir == "" || strings.HasPrefix(strings.TrimSpace(value), "/") || !profileFor(b.Version).rootPathFallback {
+	if !ok || b == nil || b.exists(rel) || dir == "" || strings.HasPrefix(strings.TrimSpace(value), "/") || !profileFor(b.Version).rootPathFallback {
 		return rel, ok
 	}
 	if root, ok := resolveRel("", value); ok && b.exists(root) {
@@ -159,6 +159,9 @@ func (b *Bundle) matchFold(id ConceptID) (ConceptID, bool) {
 // under a "Citations" heading are excluded: in v0.1 that list held provenance,
 // not relationships (Appendix B.1).
 func (b *Bundle) Links(id ConceptID) []ConceptID {
+	if b == nil {
+		return nil
+	}
 	c := b.Concepts[id]
 	if c == nil {
 		return nil
@@ -180,6 +183,9 @@ func (b *Bundle) Links(id ConceptID) []ConceptID {
 // (§6.1) that resolve to a concept in the bundle, followed by its path fields
 // (§6.2) that resolve to a concept in the bundle. The result is deduplicated.
 func (b *Bundle) Edges(id ConceptID) []ConceptID {
+	if b == nil {
+		return nil
+	}
 	c := b.Concepts[id]
 	if c == nil {
 		return nil

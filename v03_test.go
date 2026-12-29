@@ -914,3 +914,16 @@ func TestHasComputationBlock(t *testing.T) {
 		}
 	}
 }
+
+func TestNilBundleQueries(t *testing.T) {
+	var b *Bundle
+	if got, ok := b.ResolvePath("a/b", "c.md"); !ok || got != "a/c.md" {
+		t.Errorf("ResolvePath = %q, %v, want a/c.md, true", got, ok)
+	}
+	if got, ok := b.Current("a"); got != "" || ok {
+		t.Errorf("Current = %q, %v, want empty ID, false", got, ok)
+	}
+	if b.Attestable("a") || len(b.Links("a")) != 0 || len(b.Edges("a")) != 0 {
+		t.Error("nil bundle reported attestations or links")
+	}
+}
