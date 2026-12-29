@@ -826,6 +826,21 @@ func TestLintWarnings(t *testing.T) {
 	}
 }
 
+func TestLintIgnoresChangesToVersions(t *testing.T) {
+	saved := slices.Clone(Versions)
+	defer func() { copy(Versions, saved) }()
+	Versions[0] = "9.9"
+
+	b, err := OpenFS(fstest.MapFS{"index.md": {Data: []byte("---\nokf_version: \"9.9\"\n---\n")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issues := versionIssues(b)
+	if len(issues) != 1 || issues[0].Rule != "okf-version" || !strings.Contains(issues[0].Detail, strings.Join(saved, ", ")) {
+		t.Errorf("unexpected version diagnostics: %v", issues)
+	}
+}
+
 func TestLintVersionWarnings(t *testing.T) {
 	tests := []struct {
 		index string

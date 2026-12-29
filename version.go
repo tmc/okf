@@ -6,14 +6,17 @@ import (
 	"strings"
 )
 
+var supportedVersions = []string{"0.1", "0.2", Version}
+
 // Versions lists the OKF versions this package reads. A bundle that declares
 // another version is read best-effort with the current rules (§12).
-var Versions = []string{"0.1", "0.2", "0.3"}
+// Changing Versions does not change how the package reads or checks bundles.
+var Versions = slices.Clone(supportedVersions)
 
 // specProfile holds the behavioral flags that vary by declared okf_version
 // (§12, §12.1, Appendix B.1).
 type specProfile struct {
-	known              bool // declared version is in Versions
+	known              bool // declared version is in supportedVersions
 	excludeCitations   bool // ignore links under a Citations heading (Appendix B.1)
 	rootPathFallback   bool // retry bare path fields from bundle root (§6.2, §12.1)
 	allowRootIndexMeta bool // root index.md may carry bundle metadata frontmatter (§8.1)
@@ -22,7 +25,7 @@ type specProfile struct {
 // profileFor returns the specProfile for a bundle's declared okf_version.
 //
 // An undeclared version ("") gets the §12.1 compatibility fallbacks. An unknown
-// version (not in Versions, or not of the form <major>.<minor>) is read
+// version (not in supportedVersions, or not of the form <major>.<minor>) is read
 // best-effort with the current (v0.3) rules (§12).
 func profileFor(version string) specProfile {
 	if version == "" {
@@ -32,7 +35,7 @@ func profileFor(version string) specProfile {
 			allowRootIndexMeta: true,
 		}
 	}
-	known := slices.Contains(Versions, version)
+	known := slices.Contains(supportedVersions, version)
 	major, minor, ok := parseVersion(version)
 	if !ok {
 		return specProfile{

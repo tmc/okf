@@ -306,7 +306,7 @@ func versionIssues(b *Bundle) []Issue {
 		issues = append(issues, Issue{"index.md", "okf-version-unquoted", "okf_version should be a quoted string, e.g. okf_version: \"0.3\" (§4, §8.1)", SeverityWarning})
 	}
 	if !profileFor(b.Version).known {
-		issues = append(issues, Issue{"index.md", "okf-version", fmt.Sprintf("okf_version %q is not one of %s; read best-effort with v%s rules (§12)", b.Version, strings.Join(Versions, ", "), Version), SeverityWarning})
+		issues = append(issues, Issue{"index.md", "okf-version", fmt.Sprintf("okf_version %q is not one of %s; read best-effort with v%s rules (§12)", b.Version, strings.Join(supportedVersions, ", "), Version), SeverityWarning})
 	}
 	return issues
 }
