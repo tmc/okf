@@ -1,5 +1,15 @@
 # Changes
 
+## v0.3.1
+
+- Treat a nil bundle as empty in Current, Attestable, Links, Edges, and
+  ResolvePath. Relative paths still resolve from the referring concept.
+- Keep lint results independent of changes to the exported Versions slice.
+- Use LF checkouts on Windows and test atomic file permissions under the
+  host filesystem and umask.
+
+The OKF specification version remains 0.3.
+
 ## v0.3.0
 
 The package now implements OKF v0.3 (SPEC.md at

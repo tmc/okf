@@ -13,6 +13,16 @@ edited, so extension keys at any level, key order, and comments are unchanged
 
 The only dependency outside the standard library is `go.yaml.in/yaml/v3`.
 
+## Try it
+
+From the repository root, run the CLI on the bundled Acme Retail example
+with Go 1.24 or later.
+
+```sh
+go run ./cmd/okf lint -strict testdata/v0.3/acme_retail
+go run ./cmd/okf view testdata/v0.3/acme_retail
+```
+
 ## Library
 
 ```go
@@ -25,6 +35,9 @@ for _, issue := range okf.Lint(b) {
 }
 
 c := b.Concepts["metrics/revenue"]
+if c == nil {
+	log.Fatal("missing metrics/revenue")
+}
 fmt.Println(c.Type(), c.Trust(), c.Stale(time.Now()))
 
 // Follow superseded_by to the current concept.
@@ -70,4 +83,11 @@ CI on warnings.
 
 Writers declare `okf_version: "0.3"`. Readers accept 0.1, 0.2, 0.3, and no
 version. For 0.2 or earlier, or no version, a path field that does not resolve
-from its file is tried from the bundle root (§12.1). See CHANGELOG.md.
+from its file is tried from the bundle root (§12.1). See the [changelog](CHANGELOG.md).
+
+## License
+
+The Go library and CLI use the [MIT license](LICENSE). The OKF specification
+and example bundles come from the upstream OKF repository. See the
+[fixture attribution](testdata/v0.3/ATTRIBUTION) and
+[Apache 2.0 license](testdata/v0.3/LICENSE.md).
