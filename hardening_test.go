@@ -276,35 +276,37 @@ func TestOpenFSDefersNonMarkdownReads(t *testing.T) {
 
 func TestWriteFileAtomicModePreservation(t *testing.T) {
 	dir := t.TempDir()
-	newFile := filepath.Join(dir, "new.md")
-	if err := writeFileAtomic(newFile, []byte("hello")); err != nil {
-		t.Fatalf("writeFileAtomic new: %v", err)
-	}
-	fi, err := os.Stat(newFile)
-	if err != nil {
-		t.Fatalf("Stat new: %v", err)
-	}
-	if fi.Mode().Perm() == 0o600 {
-		t.Errorf("new file mode = %04o, should not be hardcoded 0600", fi.Mode().Perm())
+	mode := func(name string) os.FileMode {
+		t.Helper()
+		fi, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode().Perm()
 	}
 
-	// Preserve an explicit existing mode across atomic overwrite.
-	existing := filepath.Join(dir, "existing.md")
-	if err := os.WriteFile(existing, []byte("v1"), 0o640); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	// Let the filesystem and process umask determine the expected mode.
+	control := filepath.Join(dir, "control")
+	if err := os.WriteFile(control, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.Chmod(existing, 0o640); err != nil {
-		t.Fatalf("Chmod: %v", err)
+	name := filepath.Join(dir, "concept.md")
+	if err := writeFileAtomic(name, []byte("v1")); err != nil {
+		t.Fatal(err)
 	}
-	if err := writeFileAtomic(existing, []byte("v2")); err != nil {
-		t.Fatalf("writeFileAtomic existing: %v", err)
+	if got, want := mode(name), mode(control); got != want {
+		t.Errorf("new file mode = %04o, want %04o", got, want)
 	}
-	fi, err = os.Stat(existing)
-	if err != nil {
-		t.Fatalf("Stat existing: %v", err)
+
+	if err := os.Chmod(name, 0o640); err != nil {
+		t.Fatal(err)
 	}
-	if got := fi.Mode().Perm(); got != 0o640 {
-		t.Errorf("preserved mode = %04o, want 0640", got)
+	want := mode(name)
+	if err := writeFileAtomic(name, []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+	if got := mode(name); got != want {
+		t.Errorf("preserved mode = %04o, want %04o", got, want)
 	}
 }
 
